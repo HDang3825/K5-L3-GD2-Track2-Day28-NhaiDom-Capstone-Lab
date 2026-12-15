@@ -6,12 +6,19 @@ WAIT_SECONDS=${WAIT_SECONDS:-600}
 
 docker info >/dev/null 2>&1 || { echo "Docker chưa chạy. Hãy mở Docker rồi thử lại." >&2; exit 1; }
 bash scripts/init-env.sh
-docker compose up -d --remove-orphans
+
+if docker compose config --services | grep -q '^vllm-embedding'; then
+  bash scripts/models.sh
+  if ! grep -qsE '^LLM_MODEL=.+' .llm.env; then
+    echo "CẢNH BÁO: .llm.env chưa có LLM_MODEL. Embedding vẫn chạy, alias llm sẽ báo lỗi." >&2
+  fi
+fi
+docker compose up -d
 
 deadline=$((SECONDS + WAIT_SECONDS))
 while :; do
   states=$(service_states)
-  failed=$(grep -E ' (exited:([1-9]|0[0-9])|dead|unhealthy)' <<<"$states" || true)
+  failed=$(grep -E ' (exited:([1-9]|0[0-9])|dead|unhealthy|crashloop)' <<<"$states" || true)
   pending=$(grep -vE ' (healthy|running|exited:0)$' <<<"$states" || true)
   if [ -z "$pending" ]; then
     echo "Sẵn sàng sau ${SECONDS}s:"

@@ -1,0 +1,67 @@
+# CP1 · Core và gateway
+# Thời điểm: 2026-12-15T16:58:14+07:00
+# Mã nguồn: commit chứa file này
+# Máy: Windows 11, Docker Desktop 28.5.1, 8 CPU, 8199503872 byte RAM
+# Model: gemini/gemini-3.8-flash
+$ make verify
+== Postgres
+ĐẠT  wal_level (logical)
+ĐẠT  extension vector (1)
+ĐẠT  đủ 5 database (5)
+ĐẠT  cdc có REPLICATION (t)
+ĐẠT  không vai trò ứng dụng nào là superuser (0)
+ĐẠT  đủ 3 bảng nguồn (3)
+== Quyền tối thiểu (đăng nhập thật bằng từng vai trò)
+ĐẠT  cdc đọc được crm.accounts (t)
+ĐẠT  agent_app đọc được erp.orders (t)
+ĐẠT  agent_app không sửa được crm.accounts (từ chối)
+ĐẠT  agent_app không sửa được credit_requests (từ chối)
+ĐẠT  agent_app không xóa được credit_requests (từ chối)
+ĐẠT  agent_app có quyền INSERT credit_requests (t)
+ĐẠT  ingest không đọc được crm.accounts (từ chối)
+ĐẠT  bảng ingest tạo trong serving, agent_app đọc được (t)
+== MinIO
+ĐẠT  health (200)
+ĐẠT  đủ 3 bucket (artifacts/lake/langfuse/)
+ĐẠT  chặn truy cập ẩn danh (403)
+== Qdrant
+ĐẠT  thiếu api-key (401)
+ĐẠT  đúng api-key (200)
+== Compose
+ĐẠT  mọi cổng host chỉ bind 127.0.0.1 (0)
+ĐẠT  mọi container có mem_limit (0)
+
+verify-core: đạt tất cả
+== Gateway
+ĐẠT  liveliness từ host (200)
+== Xác thực và virtual key
+ĐẠT  key sai bị từ chối
+ĐẠT  key mcp-knowledge không gọi được llm (403)
+ĐẠT  key agent-api không gọi được embed (403)
+ĐẠT  ngân sách agent-api (1.0 USD)
+ĐẠT  ngân sách mcp-knowledge (0.1 USD)
+== Embedding
+ĐẠT  vector 384 chiều (384)
+ĐẠT  câu cùng nghĩa gần hơn câu khác nghĩa (0.639 > 0.193)
+ĐẠT  đoạn dài hơn 128 token vẫn cho vector hợp lệ (HTTP 200, 392 token)
+== Chat qua alias llm
+ĐẠT  trả lời tiếng Việt (Thủ đô của Việt Nam là Hà Nội.)
+ĐẠT  gọi tool đúng tham số (read_crm {"account_id": "C-1234"})
+== Chi phí và metrics
+ĐẠT  spend của agent-api tăng sau lượt chat (0.004925 -> 0.006278 USD)
+ĐẠT  lượt embedding được ghi vào spend log (2 -> 4 dòng)
+ĐẠT  /metrics/ có chuỗi litellm_* (298 chuỗi)
+ĐẠT  metrics không chứa key
+== Cô lập vllm-embedding
+ĐẠT  không publish cổng
+ĐẠT  không ra được Internet
+verify-gateway: đạt tất cả
+exit=0
+
+$ docker stats
+NAME                         MEM USAGE / LIMIT
+vin-day28-vllm-embedding-1   3.913GiB / 5GiB
+vin-day28-litellm-1          977.7MiB / 2GiB
+vin-day28-postgres-1         62.94MiB / 1GiB
+vin-day28-qdrant-1           64.01MiB / 1GiB
+vin-day28-minio-1            115.8MiB / 800MiB

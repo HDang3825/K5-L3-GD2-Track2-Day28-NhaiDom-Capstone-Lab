@@ -100,8 +100,92 @@ services:
       retries: 20
       start_period: 10s
 
+  # Phục vụ embedding cục bộ. Chỉ nằm trên mạng `models` (không ra Internet, chỉ LiteLLM vào được).
+  vllm-embedding:
+    image: vllm/vllm-openai-cpu:v0.35.0
+    profiles: [gateway, data, agents]
+    command:
+      - /models/paraphrase-multilingual-MiniLM-L12-v2
+      - --served-model-name=embed
+      - --runner=pooling
+      - --dtype=float32  # mặc định hạ xuống float16, nhiều CPU không hỗ trợ trực tiếp
+      - --max-model-len=512
+      - --enforce-eager           # bỏ torch.compile: trên CPU laptop bước này mất nhiều phút
+      - --max-num-seqs=16
+      - --max-num-batched-tokens=4096
+      - --host=0.0.0.0
+      - --port=8000
+    environment:
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      VLLM_NO_USAGE_STATS: "1"
+      VLLM_CPU_KVCACHE_SPACE: "1"
+      # sentence_bert_config.json khai 128 token, nhưng bảng position embedding của model có 512
+      # dòng nên 512 không vượt biên. Thiếu cờ này vLLM từ chối --max-model-len=512.
+      VLLM_ALLOW_LONG_MAX_MODEL_LEN: "1"
+    volumes: ["./models:/models:ro"]
+    networks: [models]
+    mem_limit: 5g
+    shm_size: 512m  # vLLM cần 160 MiB, mặc định của Docker chỉ 64 MiB
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 180s
+
+  litellm:
+    image: ghcr.io/berriai/litellm:v1.111.0
+    profiles: [gateway, data, agents]
+    command: ["--config", "/etc/litellm/config.yaml", "--port", "4000"]
+    # Nơi duy nhất đọc khóa nhà cung cấp mô hình.
+    env_file:
+      - {path: .llm.env, required: false}
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?chạy make env}
+      DATABASE_URL: postgresql://litellm:${LITELLM_DB_PASSWORD:?chạy make env}@postgres:5432/litellm
+      # Dùng bảng giá đóng gói trong image để chi phí không đổi giữa các lần chạy.
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+    volumes: ["./infra/litellm:/etc/litellm:ro"]
+    ports: ["127.0.0.1:28108:4000"]
+    networks: [core-net, agents-net, models]
+    mem_limit: 2g
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      db-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 180s
+
+  litellm-init:
+    image: ghcr.io/berriai/litellm:v1.111.0
+    profiles: [gateway, data, agents]
+    entrypoint: ["python", "/etc/litellm/init_keys.py"]
+    environment:
+      LITELLM_URL: http://litellm:4000
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?chạy make env}
+      AGENT_LITELLM_KEY: ${AGENT_LITELLM_KEY:?chạy make env}
+      RESEARCH_LITELLM_KEY: ${RESEARCH_LITELLM_KEY:?chạy make env}
+      KNOWLEDGE_LITELLM_KEY: ${KNOWLEDGE_LITELLM_KEY:?chạy make env}
+      PIPELINE_LITELLM_KEY: ${PIPELINE_LITELLM_KEY:?chạy make env}
+    volumes: ["./infra/litellm:/etc/litellm:ro"]
+    networks: [agents-net]
+    mem_limit: 256m
+    restart: "no"
+    logging: *logging
+    depends_on:
+      litellm: {condition: service_healthy}
+
 networks:
   core-net: {}
+  agents-net: {}
+  models: {internal: true}
 
 volumes:
   postgres-data: {}

@@ -21,8 +21,8 @@ while IFS= read -r line; do
   grep -qE "^${name}=.+" .env && continue
   if [ -z "$value" ]; then
     value=$(rand)
-    # LiteLLM yêu cầu master key bắt đầu bằng sk-
-    [ "$name" = LITELLM_MASTER_KEY ] && value="sk-$value"
+    # LiteLLM yêu cầu key bắt đầu bằng sk-
+    case $name in LITELLM_MASTER_KEY | *_LITELLM_KEY) value="sk-$value" ;; esac
   fi
   if grep -q "^${name}=" .env; then
     sed -i "s|^${name}=.*|${name}=${value}|" .env

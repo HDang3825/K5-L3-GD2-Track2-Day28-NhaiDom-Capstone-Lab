@@ -1,0 +1,33 @@
+# Khóa và tên model chỉ lấy từ biến môi trường (.llm.env), không ghi vào file này.
+model_list:
+  # Đổi nhà cung cấp bằng LLM_MODEL. Nếu không đặt LLM_API_KEY, LiteLLM tự tìm biến
+  # riêng của nhà cung cấp (OPENROUTER_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY...).
+  - model_name: llm
+    litellm_params:
+      model: os.environ/LLM_MODEL
+      api_key: os.environ/LLM_API_KEY
+      timeout: 60
+      num_retries: 2
+
+  # Mô hình chạy cục bộ: chi phí khai rõ bằng 0, lượt gọi vẫn được ghi vào spend log.
+  - model_name: embed
+    litellm_params:
+      model: hosted_vllm/embed
+      api_base: http://vllm-embedding:8000/v1
+      api_key: none
+      timeout: 30
+    model_info:
+      mode: embedding
+      input_cost_per_token: 0
+      output_cost_per_token: 0
+
+litellm_settings:
+  # Bỏ tham số mà nhà cung cấp không hỗ trợ thay vì trả lỗi 400.
+  drop_params: true
+  callbacks: ["prometheus"]
+  # Cổng chỉ bind 127.0.0.1 và mạng nội bộ, để Prometheus scrape không cần khóa.
+  require_auth_for_metrics_endpoint: false
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
