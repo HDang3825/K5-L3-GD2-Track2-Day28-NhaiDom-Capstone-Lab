@@ -30,7 +30,7 @@ RESEARCH_LITELLM_KEY=$(env_get RESEARCH_LITELLM_KEY)
 IDEMPOTENCY_KEY="verify-mcp-$(date +%s)"
 export AGENT_LITELLM_KEY RESEARCH_LITELLM_KEY IDEMPOTENCY_KEY PIPELINE_KIND
 docker compose exec -T -e AGENT_LITELLM_KEY -e RESEARCH_LITELLM_KEY -e IDEMPOTENCY_KEY -e PIPELINE_KIND \
-  mcp-knowledge python - < scripts/verify_mcp.py
+  mcp-knowledge python - < <(cat scripts/verify_common.py scripts/verify_mcp.py)
 
 echo "== Đối chiếu trực tiếp trong Postgres"
 rows=$(sql "SELECT count(*) || '|' || min(status) FROM erp.credit_requests WHERE idempotency_key = '$IDEMPOTENCY_KEY'")

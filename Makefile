@@ -19,6 +19,7 @@ verify: ## Kiểm từng chặng
 	@bash scripts/verify-core.sh
 	@bash scripts/verify-gateway.sh
 	@bash scripts/verify-mcp.sh
+	@bash scripts/verify-a2a.sh
 
 stop: ## Dừng container, giữ dữ liệu
 	@docker compose --profile "*" stop

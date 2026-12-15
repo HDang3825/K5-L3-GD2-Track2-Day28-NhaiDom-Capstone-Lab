@@ -1,6 +1,6 @@
-# Hợp đồng JWT và tool MCP
+# Hợp đồng JWT, tool MCP và A2A
 
-Dành cho người viết agent-api (mục 1–4) và pipeline (mục 5). Mã nguồn: [services/common/day28_auth.py](../services/common/day28_auth.py), [services/mcp/](../services/mcp/).
+Dành cho người viết agent-api (mục 1–4 và 6) và pipeline (mục 5). Mã nguồn: [services/common/day28_auth.py](../services/common/day28_auth.py), [services/mcp/](../services/mcp/), [services/research-agent/](../services/research-agent/).
 
 ## 1. JWT
 
@@ -89,3 +89,35 @@ Pipeline chạy ở `http://pipeline:8000`, nhận `Authorization: Bearer <PIPEL
 Collection Qdrant `docs`: vector 384 chiều, cosine, **mỗi tài liệu đúng một point**, payload có `doc_id`, `title`, `category`, `min_role`, `content`.
 
 Chưa có pipeline thật thì bật bản giả lập [tests/stubs/pipeline_stub.py](../tests/stubs/pipeline_stub.py): `PROFILES=gateway,agents,stub make up`. Số liệu của nó là giả.
+
+## 6. research-agent (A2A)
+
+Dùng cho tool `ask_research_agent`. Địa chỉ `http://research-agent:8000/`, giao thức A2A 1.0 (cũng nhận 0.3).
+Agent card ở `GET /.well-known/agent-card.json` không cần token; mọi POST cần `A2A_TOKEN`.
+
+```http
+POST / HTTP/1.1
+Authorization: Bearer <A2A_TOKEN>
+A2A-Version: 1.0
+Content-Type: application/json
+
+{"jsonrpc": "2.0", "id": 1, "method": "SendMessage", "params": {"message": {
+  "messageId": "<uuid>", "role": "ROLE_USER",
+  "parts": [{"text": "Trần hạn mức tín dụng theo từng phân khúc là bao nhiêu?"}]}}}
+```
+
+Thiếu header `A2A-Version` thì request được hiểu là bản 0.3. Phản hồi, rút gọn (nội dung tài liệu là dữ liệu kiểm thử):
+
+```json
+{"result": {"task": {
+  "status": {"state": "TASK_STATE_COMPLETED"},
+  "artifacts": [
+    {"name": "answer",  "parts": [{"text": "Khách sme tối đa 410 triệu đồng... [DOC-KIEMTHU-01]"}]},
+    {"name": "sources", "parts": [{"data": {"doc_ids": ["DOC-KIEMTHU-01"]}}]}]}}}
+```
+
+- Khi lỗi, `state` là `TASK_STATE_FAILED` và lý do nằm ở `status.message.parts[0].text`. HTTP vẫn 200, nên phải đọc `state`.
+- Đã đo 19 giây cho một câu hỏi trên laptop yếu; tác vụ tự kết thúc sau 90 giây. Đặt timeout phía gọi ít nhất 100 giây.
+- `sources` chỉ gồm mã vừa được trích trong câu trả lời vừa có trong kết quả tìm. Danh sách rỗng nghĩa là không có nguồn.
+- Agent đọc tài liệu ở mức analyst và không thấy tài liệu `min_role=admin`, kể cả khi admin hỏi.
+- Agent chỉ đọc. Nó không có quyền gọi `create_credit_request`.

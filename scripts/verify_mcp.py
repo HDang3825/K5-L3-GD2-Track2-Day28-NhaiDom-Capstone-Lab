@@ -1,4 +1,4 @@
-"""Chạy bên trong container mcp-knowledge, xem verify-mcp.sh."""
+"""Chạy bên trong container mcp-knowledge, nối sau verify_common.py. Xem verify-mcp.sh."""
 import asyncio
 import json
 import os
@@ -23,13 +23,12 @@ TOOLS = {
 }
 ACCOUNT = "C-999001"
 REQUEST = {"account_id": ACCOUNT, "requested_vnd": 350_000_000, "reason": "Kiểm thử ghi một lần", "idempotency_key": KEY}
-failures = 0
 
-
-def check(name, ok, detail=""):
-    global failures
-    failures += not ok
-    print(f"{'ĐẠT' if ok else 'RỚT'}  {name}" + (f" ({detail})" if detail != "" else ""), flush=True)
+DOCUMENTS = [
+    ("DOC-KIEMTHU-01", "viewer", "credit", "Điều kiện nâng hạn mức tín dụng", "Khách cần ít nhất ba đơn đã thanh toán trong 90 ngày."),
+    ("DOC-KIEMTHU-02", "analyst", "credit", "Quy trình nội bộ thẩm định tín dụng", "Chỉ chuyên viên phân tích được xem bước thẩm định hạn mức."),
+    ("DOC-KIEMTHU-03", "admin", "credit", "Ngưỡng phê duyệt hạn mức của ban giám đốc", "Hạn mức đặc biệt do ban giám đốc quyết định."),
+]
 
 
 async def rpc(http, url, headers, method, params=None):
@@ -64,41 +63,6 @@ async def call(http, server, role, tool, args):
 def gateway_headers(key, role):
     token = f"Bearer {issue('kiem-thu', role, 300)}"
     return {"Authorization": f"Bearer {key}", **{f"x-mcp-mcp_{s}-authorization": token for s in DIRECT}}
-
-
-async def seed_documents(http):
-    """Nạp ba tài liệu thử bằng embedding thật. Trả hàm dọn."""
-    documents = [
-        ("DOC-KIEMTHU-01", "viewer", "credit", "Điều kiện nâng hạn mức tín dụng", "Khách cần ít nhất ba đơn đã thanh toán trong 90 ngày."),
-        ("DOC-KIEMTHU-02", "analyst", "credit", "Quy trình nội bộ thẩm định tín dụng", "Chỉ chuyên viên phân tích được xem bước thẩm định hạn mức."),
-        ("DOC-KIEMTHU-03", "admin", "credit", "Ngưỡng phê duyệt hạn mức của ban giám đốc", "Hạn mức đặc biệt do ban giám đốc quyết định."),
-    ]
-    ids = [999_000_001 + i for i in range(len(documents))]
-    reply = await http.post(
-        os.environ["LITELLM_URL"] + "/v1/embeddings",
-        headers={"Authorization": f"Bearer {os.environ['LITELLM_KEY']}"},
-        json={"model": "embed", "input": [f"{d[3]}. {d[4]}" for d in documents]},
-    )
-    reply.raise_for_status()
-    qdrant = httpx.AsyncClient(base_url=os.environ["QDRANT_URL"], headers={"api-key": os.environ["QDRANT_API_KEY"]}, timeout=30)
-    created = (await qdrant.get("/collections/docs")).status_code == 404
-    if created:
-        (await qdrant.put("/collections/docs", json={"vectors": {"size": 384, "distance": "Cosine"}})).raise_for_status()
-    points = [
-        {"id": i, "vector": row["embedding"],
-         "payload": dict(zip(("doc_id", "min_role", "category", "title", "content"), doc))}
-        for i, row, doc in zip(ids, reply.json()["data"], documents)
-    ]
-    (await qdrant.put("/collections/docs/points?wait=true", json={"points": points})).raise_for_status()
-
-    async def cleanup():
-        if created:
-            await qdrant.delete("/collections/docs")
-        else:
-            await qdrant.post("/collections/docs/points/delete?wait=true", json={"points": ids})
-        await qdrant.aclose()
-
-    return cleanup
 
 
 async def check_tokens(http):
@@ -240,13 +204,13 @@ async def check_metrics(http):
 
 async def main():
     async with httpx.AsyncClient(timeout=60) as http:
-        cleanup = await seed_documents(http)
+        cleanup = await seed_documents(http, DOCUMENTS)
         try:
             for step in (check_tokens, check_matrix, check_data, check_knowledge, check_actions, check_gateway, check_metrics):
                 await step(http)
         finally:
             await cleanup()
-    sys.exit(1 if failures else 0)
+    finish()
 
 
 asyncio.run(main())

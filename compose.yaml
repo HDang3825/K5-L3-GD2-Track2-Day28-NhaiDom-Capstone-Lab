@@ -5,8 +5,8 @@ x-logging: &logging
   driver: json-file
   options: {max-size: "10m", max-file: "3"}
 
-x-mcp: &mcp
-  build: {context: ./services, dockerfile: mcp/Dockerfile}
+# Khuôn cho service Python tự build: không root, FS chỉ đọc, không capability.
+x-python-service: &python-service
   profiles: [agents]
   networks: [core-net, agents-net]
   mem_limit: 384m
@@ -203,7 +203,8 @@ services:
       litellm: {condition: service_healthy}
 
   mcp-data:
-    <<: *mcp
+    <<: *python-service
+    build: {context: ./services, dockerfile: mcp/Dockerfile}
     environment:
       MCP_SERVER: data
       JWT_SECRET: ${JWT_SECRET:?chạy make env}
@@ -215,7 +216,8 @@ services:
       db-init: {condition: service_completed_successfully}
 
   mcp-knowledge:
-    <<: *mcp
+    <<: *python-service
+    build: {context: ./services, dockerfile: mcp/Dockerfile}
     environment:
       MCP_SERVER: knowledge
       JWT_SECRET: ${JWT_SECRET:?chạy make env}
@@ -228,7 +230,8 @@ services:
       qdrant: {condition: service_healthy}
 
   mcp-actions:
-    <<: *mcp
+    <<: *python-service
+    build: {context: ./services, dockerfile: mcp/Dockerfile}
     environment:
       MCP_SERVER: actions
       JWT_SECRET: ${JWT_SECRET:?chạy make env}
@@ -236,6 +239,18 @@ services:
     ports: ["127.0.0.1:28114:8000"]
     depends_on:
       db-init: {condition: service_completed_successfully}
+
+  research-agent:
+    <<: *python-service
+    build: {context: ./services, dockerfile: research-agent/Dockerfile}
+    networks: [agents-net]
+    environment:
+      A2A_URL: http://research-agent:8000/
+      A2A_TOKEN: ${A2A_TOKEN:?chạy make env}
+      JWT_SECRET: ${JWT_SECRET:?chạy make env}
+      LITELLM_URL: http://litellm:4000
+      LITELLM_KEY: ${RESEARCH_LITELLM_KEY:?chạy make env}
+    ports: ["127.0.0.1:28111:8000"]
 
   # Giả lập API pipeline khi chưa có bản thật của Người 1. Chỉ bật bằng profile `stub`.
   pipeline-stub:
