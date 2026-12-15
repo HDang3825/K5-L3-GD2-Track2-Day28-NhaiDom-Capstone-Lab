@@ -1,0 +1,5 @@
+Airflow 2.11.1 DagBag: both DAGs import cleanly. DAG.test uses a local HTTP fixture.
+day28_cdc ok: {"bronze_to_silver": "success", "cdc_to_bronze": "success", "contract_check": "success", "publish": "success", "silver_to_gold": "success"}
+day28_cdc idle: {"bronze_to_silver": "skipped", "cdc_to_bronze": "success", "contract_check": "skipped", "publish": "skipped", "silver_to_gold": "skipped"}
+day28_cdc reject: {"bronze_to_silver": "success", "cdc_to_bronze": "success", "contract_check": "failed", "publish": "upstream_failed", "silver_to_gold": "upstream_failed"}
+day28_documents ok: {"docs_bronze": "success", "docs_contract": "success", "docs_embed": "success", "docs_silver": "success"}

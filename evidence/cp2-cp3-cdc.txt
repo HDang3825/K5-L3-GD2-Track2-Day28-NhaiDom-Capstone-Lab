@@ -1,0 +1,11 @@
+Snapshot RUNNING. [200, 2000, 300] rows in PostgreSQL; 2500 Kafka events in Bronze.
+Two idle Bronze runs: unchanged row count.
+Gold versions (initial, insert, update, repair, delete): 0 1 2 3 4
+Over-cap event: HTTP 422; previous facts and published version retained; failed lineage found.
+Verified at 2026-12-15T08:59:29.765142+00:00
+[2026-12-15 15:58:30,613] INFO [day28-cdc|task-0] 	 Finished exporting 200 records for table 'crm.accounts' (1 of 3 tables); total duration '00:00:00.191' (io.debezium.relational.RelationalSnapshotChangeEventSource:663)
+[2026-12-15 15:58:31,102] INFO [day28-cdc|task-0] 	 Finished exporting 2000 records for table 'erp.orders' (2 of 3 tables); total duration '00:00:00.486' (io.debezium.relational.RelationalSnapshotChangeEventSource:663)
+[2026-12-15 15:58:31,165] INFO [day28-cdc|task-0] 	 Finished exporting 300 records for table 'erp.credit_requests' (3 of 3 tables); total duration '00:00:00.061' (io.debezium.relational.RelationalSnapshotChangeEventSource:663)
+vin.crm.accounts-0
+vin.erp.orders-0
+vin.erp.credit_requests-0
