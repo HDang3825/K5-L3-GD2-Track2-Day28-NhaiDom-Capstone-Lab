@@ -1,0 +1,2 @@
+-r ../agent_api/requirements.txt
+langgraph-checkpoint-sqlite>=3,<4
