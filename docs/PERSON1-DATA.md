@@ -48,3 +48,7 @@ Trên stack thử nghiệm đã seed, tạm dừng hai DAG để bài kiểm tra
 
 Bài thử CDC trong `evidence/cp2-cp3-cdc.txt` dùng PostgreSQL 16, Kafka 3.9.1, Debezium 3.2.0.Final và Delta trên SeaweedFS 3.85 qua API S3. Các bước pipeline được gọi qua HTTP. Khi ghép với Compose của nhóm, dùng MinIO và chạy lại trên máy tích hợp.
 
+`evidence/cp3-documents.txt` ghi kết quả truy vấn Qdrant 1.20.3 sau khi lập chỉ mục 56 tài liệu qua LiteLLM. Máy thử chạy paraphrase-multilingual-MiniLM-L12-v2 bằng ONNX Runtime trên CPU, sau một endpoint embeddings tương thích OpenAI. Compose của nhóm dùng vLLM cho endpoint này.
+
+`evidence/cp3-airflow.txt` ghi kết quả DagBag và DAG.test trên Airflow 2.11.1 trong WSL với SQLite tạm. Endpoint HTTP mô phỏng các phản hồi thành công, hết dữ liệu mới và lỗi 422 để kiểm tra trạng thái từng task. Bài thử CDC ở trên dùng API pipeline và dữ liệu Kafka thật.
+
