@@ -1,0 +1,8 @@
+accounts 200 32ea966197bb3a67ad290e47f475b95d1021a01405d3efad128b7f642786b51b
+orders 2000 7173ec2f407af331961aee283785153f0e6ffbb6d6c57b98c09bf0184fd26b0e
+credit_requests 300 dbf10c1573bfe280f4438a1c9b14646ab4d9d95e59169592c6a5359643f4e8f6
+documents 56 18507f355125be8787e00b7dc274c18f1b1652040ac462856e9129a58547cbdb
+Independent fixture runs: byte checksums match; seed 29 changes accounts.
+Fresh PostgreSQL: 200 accounts, 2000 orders, 300 requests, 3 publication tables.
+Local Delta + PostgreSQL: publish 0 -> update 1 -> blocked -> repair 2 -> delete 3. Serving and facts agree.
+Document Delta: 56 valid documents; 6 document checks and 20 source checks exercised.

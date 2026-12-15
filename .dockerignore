@@ -1,0 +1,9 @@
+.git
+.venv
+.work
+.env
+*.env
+**/__pycache__
+models
+volumes
+
