@@ -63,6 +63,18 @@ def event(lake, step, run_id, attempt, kind, rows):
         "docs_contract": ["contracts"],
         "docs_embed": ["qdrant.docs"],
     }
+    silver_tables = ["silver/" + name for name in SOURCE]
+    sources = {
+        "bronze": list(SOURCE.values()),
+        "silver": ["bronze/cdc"],
+        "contract": silver_tables,
+        "gold": silver_tables,
+        "publish": targets["gold"],
+        "docs_bronze": ["documents.json"],
+        "docs_silver": ["bronze/documents"],
+        "docs_contract": ["silver/documents"],
+        "docs_embed": ["silver/documents"],
+    }
     lake.put(
         f"lineage/{stamp[:10].replace('-', '')}/{stamp.replace(':', '-')}-{attempt}.json",
         {
@@ -73,7 +85,9 @@ def event(lake, step, run_id, attempt, kind, rows):
             "run": {"runId": attempt},
             "job": {"namespace": namespace, "name": step},
             "airflow_run_id": run_id,
-            "inputs": [],
+            "inputs": [
+                {"namespace": namespace, "name": name} for name in sources[step]
+            ],
             "outputs": [
                 {"namespace": namespace, "name": name} for name in targets[step]
             ],

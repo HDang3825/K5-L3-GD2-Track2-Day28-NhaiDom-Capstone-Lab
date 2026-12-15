@@ -31,7 +31,8 @@ def verify():
 
     def sync():
         for _ in range(40):
-            if step("bronze")["changed"]:
+            # An unpublished batch also marks Bronze changed on an idle retry.
+            if step("bronze")["rows"] > 0:
                 return
             time.sleep(1)
         raise AssertionError("CDC event did not arrive")

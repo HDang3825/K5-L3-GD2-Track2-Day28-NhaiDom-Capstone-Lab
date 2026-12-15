@@ -39,3 +39,12 @@ MCP-knowledge dùng collection `docs`, vector cosine 384 chiều, payload gồm 
 
 Trên **database thử nghiệm trống** đã chạy schema, đặt SEED_DSN và INGEST_DSN rồi chạy `python -m tests.person1_data`. Bài thử ghi dữ liệu vào database này. Nó dùng Delta trên đĩa tạm và sự kiện CDC dựng từ seed để kiểm tra Silver, contract, Gold, serving, xóa và chạy lại. Kết quả thực tế ở `evidence/person1-component.txt`. Kiểm tra tích hợp CDC cần sự kiện từ Kafka và trạng thái connector; kiểm tra tìm kiếm ngữ nghĩa cần gateway embedding thật.
 
+## Chạy lại checkpoint tích hợp
+
+Trên stack thử nghiệm đã seed, tạm dừng hai DAG để bài kiểm tra chủ động điều khiển các bước. Bắt đầu với bucket lake trống và connector vừa snapshot bộ seed. Ngoài các biến của pipeline, shell chạy bài thử cần CONNECT_URL, PIPELINE_URL, PIPELINE_TOKEN và SEED_DSN có quyền thêm, sửa, xóa khách thử nghiệm.
+
+- `python -m tests.person1_live` kiểm tra trạng thái connector, đối chiếu snapshot với Postgres, replay Bronze, thêm và sửa một khách thử, vi phạm trần, sửa lại và xóa. Bài thử đối chiếu dữ liệu công bố, phiên bản Gold, serving và sự kiện lineage.
+- `python -m tests.person1_documents` nạp bộ tài liệu, kiểm tra replay, gọi alias embed với câu hỏi tiếng Việt rồi truy vấn Qdrant có filter viewer. Biến của shell gồm PIPELINE_URL, PIPELINE_TOKEN, LITELLM_URL, LITELLM_EMBED_KEY, QDRANT_URL và QDRANT_API_KEY.
+
+Bài thử CDC trong `evidence/cp2-cp3-cdc.txt` dùng PostgreSQL 16, Kafka 3.9.1, Debezium 3.2.0.Final và Delta trên SeaweedFS 3.85 qua API S3. Các bước pipeline được gọi qua HTTP. Khi ghép với Compose của nhóm, dùng MinIO và chạy lại trên máy tích hợp.
+

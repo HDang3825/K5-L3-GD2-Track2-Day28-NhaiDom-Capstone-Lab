@@ -172,6 +172,8 @@ def docs_embed(lake):
     require(lake, "docs_silver", {"revision": digest, "versions": ver})
     require(lake, "docs_contract", ver)
     docs = lake.read("silver/documents").to_pylist()
+    # A failed batch may have changed Qdrant. Even a source rollback must resync it.
+    lake.put("stages/docs_indexed.json", None)
     url = os.getenv("QDRANT_URL", "http://qdrant:6333") + "/collections/docs"
     headers = {"api-key": os.environ["QDRANT_API_KEY"]}
 
