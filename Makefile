@@ -1,0 +1,22 @@
+# Windows: chạy từ Git Bash. Mọi target gọi lại nhiều lần đều an toàn.
+SHELL := bash
+.DEFAULT_GOAL := help
+.PHONY: help env up verify stop status
+
+help: ## Liệt kê target
+	@grep -E '^[a-z-]+:.*##' Makefile | sed 's/:.*## /\t/'
+
+env: ## Sinh .env với secret ngẫu nhiên (giữ giá trị đã có)
+	@bash scripts/init-env.sh
+
+up: ## Khởi động và chờ sẵn sàng
+	@bash scripts/up.sh
+
+verify: ## Kiểm từng chặng
+	@bash scripts/verify-core.sh
+
+stop: ## Dừng container, giữ dữ liệu
+	@docker compose stop
+
+status: ## Trạng thái container
+	@docker compose ps -a

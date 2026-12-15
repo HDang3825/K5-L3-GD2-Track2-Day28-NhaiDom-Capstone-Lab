@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Khởi động các service đang bật và chờ sẵn sàng.
+# Không dùng `docker compose up --wait`: lệnh đó không hợp với service chạy một lần rồi thoát mã 0.
+source "$(dirname "$0")/lib.sh"
+WAIT_SECONDS=${WAIT_SECONDS:-600}
+
+docker info >/dev/null 2>&1 || { echo "Docker chưa chạy. Hãy mở Docker rồi thử lại." >&2; exit 1; }
+bash scripts/init-env.sh
+docker compose up -d --remove-orphans
+
+deadline=$((SECONDS + WAIT_SECONDS))
+while :; do
+  states=$(service_states)
+  failed=$(grep -E ' (exited:([1-9]|0[0-9])|dead|unhealthy)' <<<"$states" || true)
+  pending=$(grep -vE ' (healthy|running|exited:0)$' <<<"$states" || true)
+  if [ -z "$pending" ]; then
+    echo "Sẵn sàng sau ${SECONDS}s:"
+    column -t <<<"$states" 2>/dev/null || echo "$states"
+    exit 0
+  fi
+  if [ -n "$failed" ] || [ $SECONDS -ge $deadline ]; then
+    echo "Chưa sẵn sàng:" >&2
+    echo "$pending" >&2
+    while read -r svc _; do
+      echo "--- log $svc" >&2
+      docker compose logs --no-color --tail 20 "$svc" >&2
+    done <<<"$pending"
+    exit 1
+  fi
+  sleep 3
+done

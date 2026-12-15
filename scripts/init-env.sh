@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Sinh .env từ .env.example. Chỉ điền biến còn thiếu hoặc trống, không bao giờ đổi giá trị đã có.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+umask 077
+
+rand() { od -An -N16 -tx1 /dev/urandom | tr -d ' \n'; }
+
+touch .env
+chmod 600 .env
+# Trình soạn thảo trên Windows có thể để lại CRLF hoặc thiếu xuống dòng cuối.
+if grep -q $'\r' .env; then content=$(tr -d '\r' < .env); printf '%s\n' "$content" > .env; fi
+if [ -s .env ] && [ -n "$(tail -c1 .env)" ]; then echo >> .env; fi
+
+added=0
+while IFS= read -r line; do
+  line=${line%$'\r'}
+  [[ $line =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]] || continue
+  name=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
+  case $name in LLM_*) continue ;; esac            # thuộc .llm.env
+  grep -qE "^${name}=.+" .env && continue
+  if [ -z "$value" ]; then
+    value=$(rand)
+    # LiteLLM yêu cầu master key bắt đầu bằng sk-
+    [ "$name" = LITELLM_MASTER_KEY ] && value="sk-$value"
+  fi
+  if grep -q "^${name}=" .env; then
+    sed -i "s|^${name}=.*|${name}=${value}|" .env
+  else
+    printf '%s=%s\n' "$name" "$value" >> .env
+  fi
+  added=$((added + 1))
+done < .env.example
+echo "init-env: thêm ${added} biến vào .env"

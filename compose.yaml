@@ -1,0 +1,109 @@
+# Trợ lý dữ liệu nội bộ. Service không có `profiles` thuộc nhóm core và luôn được bật.
+name: vin-day28
+
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=10", "-c", "max_wal_senders=10", "-c", "max_connections=200"]
+    environment:
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:?chạy make env}
+    volumes: ["postgres-data:/var/lib/postgresql/data"]
+    networks: [core-net]
+    mem_limit: 1g
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      # -h 127.0.0.1: server tạm lúc initdb chỉ nghe Unix socket, không được tính là sẵn sàng.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+
+  # Chạy một lần mỗi `make up`. Idempotent, nên đổi vai trò/schema không cần xóa volume.
+  db-init:
+    image: pgvector/pgvector:pg16
+    entrypoint: ["bash", "/init/init.sh"]
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGPASSWORD: ${PG_ADMIN_PASSWORD:?chạy make env}
+      CDC_PASSWORD: ${CDC_PASSWORD:?chạy make env}
+      INGEST_DB_PASSWORD: ${INGEST_DB_PASSWORD:?chạy make env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?chạy make env}
+      AIRFLOW_DB_PASSWORD: ${AIRFLOW_DB_PASSWORD:?chạy make env}
+      LITELLM_DB_PASSWORD: ${LITELLM_DB_PASSWORD:?chạy make env}
+      LANGFUSE_DB_PASSWORD: ${LANGFUSE_DB_PASSWORD:?chạy make env}
+      AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD:?chạy make env}
+    volumes: ["./infra/postgres:/init:ro"]
+    networks: [core-net]
+    mem_limit: 128m
+    restart: "no"
+    logging: *logging
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  minio:
+    # minio/minio đã bị gỡ khỏi Docker Hub và quay.io; đây là bản cộng đồng cùng mã nguồn, có kèm mc.
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-day28admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?chạy make env}
+    volumes: ["minio-data:/data"]
+    ports: ["127.0.0.1:28103:9000", "127.0.0.1:28104:9001"]
+    networks: [core-net]
+    mem_limit: 800m
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  minio-init:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+    entrypoint: ["sh", "/init/init.sh"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-day28admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?chạy make env}
+    volumes: ["./infra/minio:/init:ro"]
+    networks: [core-net]
+    mem_limit: 128m
+    restart: "no"
+    logging: *logging
+    depends_on:
+      minio: {condition: service_healthy}
+
+  qdrant:
+    image: qdrant/qdrant:v1.20.3
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?chạy make env}
+      QDRANT__TELEMETRY_DISABLED: "true"
+    volumes: ["qdrant-data:/qdrant/storage"]
+    ports: ["127.0.0.1:28107:6333"]
+    networks: [core-net]
+    mem_limit: 1g
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      # Image không có curl; bash mở TCP trực tiếp. /readyz không cần api-key.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333 && printf 'GET /readyz HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q 200"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+networks:
+  core-net: {}
+
+volumes:
+  postgres-data: {}
+  minio-data: {}
+  qdrant-data: {}
