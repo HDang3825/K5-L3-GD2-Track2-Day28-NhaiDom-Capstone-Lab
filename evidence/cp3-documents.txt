@@ -1,0 +1,4 @@
+Indexed documents: 56
+LiteLLM alias embed: 384 dimensions. Qdrant viewer query: Ai được phê duyệt nâng hạn mức tín dụng?
+Top five: DOC-CREDIT-02, DOC-CREDIT-01, DOC-ORDER-06, DOC-ORDER-03, DOC-ORDER-07
+Verified at 2026-12-15T09:03:33.178254+00:00
