@@ -24,7 +24,7 @@ model_list:
 litellm_settings:
   # Bỏ tham số mà nhà cung cấp không hỗ trợ thay vì trả lỗi 400.
   drop_params: true
-  callbacks: ["prometheus"]
+  callbacks: ["prometheus", "langfuse_otel"]
   # Cổng chỉ bind 127.0.0.1 và mạng nội bộ, để Prometheus scrape không cần khóa.
   require_auth_for_metrics_endpoint: false
 

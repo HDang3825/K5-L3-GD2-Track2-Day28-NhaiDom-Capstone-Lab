@@ -75,20 +75,14 @@ JWT sai hoặc thiếu khi gọi thẳng MCP server trả HTTP 401; vai trò l�
 
 ## 5. mcp-data và mcp-knowledge cần gì từ pipeline
 
-Pipeline chạy ở `http://pipeline:8000`, nhận `Authorization: Bearer <PIPELINE_TOKEN>`.
+Đã ghép với `pipeline/api.py`. Nếu sửa pipeline thì giữ nguyên các điểm sau:
 
-| Endpoint | Yêu cầu |
-|---|---|
-| `GET /facts/{account_id}` | object phẳng có `gold_version`, `account_id`, `credit_vnd`, `confirmed_orders`, `confirmed_total_vnd`, `open_requests`; 404 nếu không có khách |
-| `GET /gold/region_summary` | `{gold_version, rows: [...]}` |
-| `GET /publication` | có `gold_version`, `published_at` |
-| `GET /lineage/events?limit=` | `{events: [...]}`, mới nhất trước |
+- `GET /facts/{account_id}` trả object phẳng có `id`, `credit_vnd`, `confirmed_orders`, `confirmed_total_vnd`, `open_requests` và `gold_version`; 404 nếu không có khách.
+- `GET /gold/region_summary` trả `{gold_version, rows}`; `GET /lineage/events?limit=` trả `{events}`, mới nhất trước.
+- `gold_version` nằm cùng phản hồi với số liệu, nếu thiếu `query_gold` sẽ báo `UNAVAILABLE`.
+- Collection Qdrant `docs`: 384 chiều, cosine, mỗi tài liệu đúng một point, payload có `doc_id`, `title`, `category`, `min_role`, `content`.
 
-`gold_version` phải nằm cùng phản hồi với số liệu, nếu thiếu `query_gold` sẽ báo `UNAVAILABLE`.
-
-Collection Qdrant `docs`: vector 384 chiều, cosine, **mỗi tài liệu đúng một point**, payload có `doc_id`, `title`, `category`, `min_role`, `content`.
-
-Chưa có pipeline thật thì bật bản giả lập [tests/stubs/pipeline_stub.py](../tests/stubs/pipeline_stub.py): `PROFILES=gateway,agents,stub make up`. Số liệu của nó là giả.
+Máy không đủ RAM chạy nhóm `data` thì dùng bản giả lập: `PROFILES=gateway,agents,stub make up`. Số liệu của nó là giả.
 
 ## 6. research-agent (A2A)
 
@@ -121,3 +115,18 @@ Thiếu header `A2A-Version` thì request được hiểu là bản 0.3. Phản 
 - `sources` chỉ gồm mã vừa được trích trong câu trả lời vừa có trong kết quả tìm. Danh sách rỗng nghĩa là không có nguồn.
 - Agent đọc tài liệu ở mức analyst và không thấy tài liệu `min_role=admin`, kể cả khi admin hỏi.
 - Agent chỉ đọc. Nó không có quyền gọi `create_credit_request`.
+
+## 7. Chỗ ghép agent-api, sandbox-runner và dashboard
+
+Compose đã khai báo sẵn hai service; `make up` bỏ qua kèm cảnh báo cho tới khi có Dockerfile:
+
+| Service | Dockerfile (build context `./services`) | Ràng buộc |
+|---|---|---|
+| agent-api | `services/agent-api/Dockerfile` | nghe cổng 8000, có `/health` và `/metrics` |
+| sandbox-runner | `services/sandbox-runner/Dockerfile` | như trên; được mount `docker.sock` nên phải chạy bằng root |
+
+- Image cần có `python` cho healthcheck. Hệ thống file gốc chỉ đọc, chỉ ghi được vào `/tmp`, mọi capability bị bỏ.
+- Biến môi trường của từng service xem trong [compose.yaml](../compose.yaml). Thêm biến mới thì sửa ở đó và thêm tên vào `.env.example`.
+- Prometheus đã scrape đủ 10 target, `/metrics` của hai service này không cần token.
+- SLO và alert đặt trong `infra/prometheus/rules/*.yaml`, dashboard JSON đặt trong `infra/grafana/dashboards/`. Datasource có uid `prometheus`.
+- LiteLLM đã gửi trace sang Langfuse. agent-api dùng `LANGFUSE_HOST`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`.

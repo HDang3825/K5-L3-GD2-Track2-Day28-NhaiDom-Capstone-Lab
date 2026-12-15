@@ -22,4 +22,5 @@ create_db langfuse langfuse
 create_db agent    agent_state
 
 run -d capstone -f /init/02-capstone.sql
+run -d capstone -1 -f /schema.sql
 echo "db-init: xong"

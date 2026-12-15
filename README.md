@@ -2,7 +2,39 @@
 
 Nhóm 3–6 người dựng lại **toàn bộ** một nền tảng "trợ lý dữ liệu nội bộ" chạy bằng Docker Compose trên laptop, rồi nộp **link repo công khai** lên LMS.
 
-> Repo này **không chứa code chạy được**. Chỉ có đặc tả, pseudo code, hướng dẫn, bộ test chấp nhận (mô tả) và rubric. Compose, Dockerfile, SQL, Python, YAML cấu hình: nhóm tự viết.
+## Chạy hệ thống
+
+Cần Docker (cấp ít nhất 12 GiB RAM, 6 CPU), `git`, `make`, `curl`. Trên Windows chạy từ Git Bash.
+
+```bash
+git clone <link repo> && cd <thư mục repo>
+printf 'LLM_API_KEY=<key của bạn>\nLLM_MODEL=gemini/gemini-3.8-flash\n' > .llm.env
+chmod 600 .llm.env
+make up        # sinh .env, tải mô hình embedding, build và chờ sẵn sàng
+make verify    # kiểm từng nhóm, có gọi mô hình thật vài lượt ngắn
+```
+
+`LLM_MODEL` theo dạng `<nhà cung cấp>/<model>` của LiteLLM, ví dụ `openrouter/...`, `openai/...`, `anthropic/...`.
+Lần đầu phải kéo nhiều GB image. `make stop` dừng và giữ dữ liệu, `make status` xem trạng thái. Gọi lại `make up` là an toàn.
+
+Máy ít RAM thì bật từng nhóm: `PROFILES=gateway,agents make up`. Các nhóm: `gateway`, `data`, `agents`, `observability`; Postgres, MinIO và Qdrant luôn bật.
+
+| Cổng (127.0.0.1) | Service | Đăng nhập (mật khẩu trong `.env`) |
+|---|---|---|
+| 28101 | agent-api | `analyst`, `viewer` |
+| 28102 | Airflow | `admin` / `AIRFLOW_ADMIN_PASSWORD` |
+| 28103, 28104 | MinIO API, giao diện | `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` |
+| 28105 | Grafana | `admin` / `GRAFANA_ADMIN_PASSWORD` |
+| 28106 | Prometheus | |
+| 28107 | Qdrant | header `api-key` |
+| 28108 | LiteLLM | `LITELLM_MASTER_KEY` |
+| 28109 | Langfuse | `admin@day28.local` / `LANGFUSE_ADMIN_PASSWORD` |
+| 28111 | research-agent (A2A) | bearer `A2A_TOKEN` |
+| 28112, 28113, 28114 | mcp-data, mcp-knowledge, mcp-actions | JWT |
+| 28115 | Kafka Connect | |
+| 28116 | pipeline | bearer `PIPELINE_TOKEN` |
+
+Thành viên và vai trò: [TEAM.md](TEAM.md). Bàn giao giữa các phần: [docs/PERSON1-DATA.md](docs/PERSON1-DATA.md), [docs/TOOLS-CONTRACT.md](docs/TOOLS-CONTRACT.md).
 
 ## Bài toán
 

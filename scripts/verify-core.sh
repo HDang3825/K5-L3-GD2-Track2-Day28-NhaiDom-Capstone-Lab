@@ -32,10 +32,9 @@ check "agent_app không sửa được credit_requests" "từ chối" "$(denied 
 check "agent_app không xóa được credit_requests" "từ chối" "$(denied "$(sql_as agent_app APP_DB_PASSWORD 'DELETE FROM erp.credit_requests WHERE false')")"
 check "agent_app có quyền INSERT credit_requests" t "$(sql_as agent_app APP_DB_PASSWORD "SELECT has_table_privilege('erp.credit_requests','INSERT')")"
 check "ingest không đọc được crm.accounts" "từ chối" "$(denied "$(sql_as ingest INGEST_DB_PASSWORD 'SELECT 1 FROM crm.accounts LIMIT 1')")"
-check "bảng ingest tạo trong serving, agent_app đọc được" t "$(
-  sql_as ingest INGEST_DB_PASSWORD 'CREATE TABLE serving._verify (x int)' >/dev/null
-  sql_as agent_app APP_DB_PASSWORD 'SELECT count(*) = 0 FROM serving._verify'
-  sql_as ingest INGEST_DB_PASSWORD 'DROP TABLE serving._verify' >/dev/null)"
+check "ingest ghi được serving.account_features" "DELETE 0" "$(sql_as ingest INGEST_DB_PASSWORD 'DELETE FROM serving.account_features WHERE false')"
+check "agent_app đọc được serving.account_features" t "$(sql_as agent_app APP_DB_PASSWORD 'SELECT count(*) >= 0 FROM serving.account_features')"
+check "publication CDC có đủ 3 bảng" 3 "$(sql "SELECT count(*) FROM pg_publication_tables WHERE pubname='day28_publication'")"
 
 echo "== MinIO"
 check "health" 200 "$(http http://127.0.0.1:28103/minio/health/live)"

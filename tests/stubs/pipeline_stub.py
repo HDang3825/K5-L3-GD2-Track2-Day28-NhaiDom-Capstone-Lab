@@ -1,4 +1,4 @@
-"""BẢN GIẢ LẬP API pipeline (phần của Người 1) để phát triển và kiểm mcp-data khi chưa có bản thật.
+"""BẢN GIẢ LẬP API của pipeline/api.py, cho máy không đủ RAM chạy nhóm data.
 
 Chỉ chạy qua profile `stub`. Số liệu ở đây là giả và không được dùng làm bằng chứng cho CP3.
 """
@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 VERSION = 7
-PUBLICATION = {"gold_version": VERSION, "published_at": "2026-01-01T00:00:00+00:00", "cdc_delay_seconds": 1.5}
+PUBLICATION = {"gold_version": VERSION, "published_at": "2026-01-01T00:00:00+00:00", "cdc_delay": 1.5}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -23,11 +23,12 @@ class Handler(BaseHTTPRequestHandler):
             if match[1] == "C-999404":
                 return self.reply(404, {"detail": "không có"})
             return self.reply(200, {
-                "gold_version": VERSION, "account_id": match[1], "credit_vnd": 300_000_000,
+                "gold_version": VERSION, "id": match[1], "display_name": "Công ty Giả Lập", "region": "Hà Nội",
+                "segment": "sme", "status": "active", "credit_vnd": 300_000_000,
                 "confirmed_orders": 3, "confirmed_total_vnd": 120_000_000, "open_requests": 1,
             })
         if url.path == "/gold/region_summary":
-            return self.reply(200, {"gold_version": VERSION, "rows": [{"region": "Hà Nội", "accounts": 1}]})
+            return self.reply(200, {"gold_version": VERSION, "rows": [{"region": "Hà Nội", "confirmed_orders": 3, "confirmed_total_vnd": 120_000_000}]})
         if url.path == "/publication":
             return self.reply(200, PUBLICATION)
         if url.path == "/lineage/events":

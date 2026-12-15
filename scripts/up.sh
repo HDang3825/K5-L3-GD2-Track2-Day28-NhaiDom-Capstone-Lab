@@ -13,7 +13,8 @@ if docker compose config --services | grep -q '^vllm-embedding'; then
     echo "CẢNH BÁO: .llm.env chưa có LLM_MODEL. Embedding vẫn chạy, alias llm sẽ báo lỗi." >&2
   fi
 fi
-docker compose up -d --build
+mapfile -t services < <(enabled_services)
+docker compose up -d --build "${services[@]}"
 
 deadline=$((SECONDS + WAIT_SECONDS))
 while :; do
@@ -23,6 +24,8 @@ while :; do
   if [ -z "$pending" ]; then
     echo "Sẵn sàng sau ${SECONDS}s:"
     column -t <<<"$states" 2>/dev/null || echo "$states"
+    missing=$(services_without_code | paste -sd ' ' -)
+    if [ -n "$missing" ]; then echo "CHƯA ĐỦ HỆ THỐNG: chưa có mã cho $missing, đã bỏ qua." >&2; fi
     exit 0
   fi
   if [ -n "$failed" ] || [ $SECONDS -ge $deadline ]; then

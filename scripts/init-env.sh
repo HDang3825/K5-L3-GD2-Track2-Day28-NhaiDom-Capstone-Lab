@@ -21,8 +21,13 @@ while IFS= read -r line; do
   grep -qE "^${name}=.+" .env && continue
   if [ -z "$value" ]; then
     value=$(rand)
-    # LiteLLM yêu cầu key bắt đầu bằng sk-
-    case $name in LITELLM_MASTER_KEY | *_LITELLM_KEY) value="sk-$value" ;; esac
+    case $name in
+      LITELLM_MASTER_KEY | *_LITELLM_KEY) value="sk-$value" ;;  # LiteLLM yêu cầu tiền tố sk-
+      LANGFUSE_PUBLIC_KEY) value="pk-lf-$value" ;;
+      LANGFUSE_SECRET_KEY) value="sk-lf-$value" ;;
+      LANGFUSE_ENCRYPTION_KEY) value="$value$(rand)" ;;          # đúng 64 ký tự hex
+      AIRFLOW_FERNET_KEY) value=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_') ;;
+    esac
   fi
   if grep -q "^${name}=" .env; then
     sed -i "s|^${name}=.*|${name}=${value}|" .env

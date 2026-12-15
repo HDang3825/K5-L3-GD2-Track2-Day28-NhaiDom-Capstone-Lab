@@ -25,9 +25,9 @@ ACCOUNT = "C-999001"
 REQUEST = {"account_id": ACCOUNT, "requested_vnd": 350_000_000, "reason": "Kiểm thử ghi một lần", "idempotency_key": KEY}
 
 DOCUMENTS = [
-    ("DOC-KIEMTHU-01", "viewer", "credit", "Điều kiện nâng hạn mức tín dụng", "Khách cần ít nhất ba đơn đã thanh toán trong 90 ngày."),
-    ("DOC-KIEMTHU-02", "analyst", "credit", "Quy trình nội bộ thẩm định tín dụng", "Chỉ chuyên viên phân tích được xem bước thẩm định hạn mức."),
-    ("DOC-KIEMTHU-03", "admin", "credit", "Ngưỡng phê duyệt hạn mức của ban giám đốc", "Hạn mức đặc biệt do ban giám đốc quyết định."),
+    ("DOC-KIEMTHU-01", "viewer", "credit", "Phiếu quà tặng: điều kiện nhận", "Khách mua trên ba máy in được nhận phiếu quà tặng."),
+    ("DOC-KIEMTHU-02", "analyst", "credit", "Phiếu quà tặng: quy trình nội bộ", "Chuyên viên phân tích đối soát phiếu quà tặng hằng tuần."),
+    ("DOC-KIEMTHU-03", "admin", "credit", "Phiếu quà tặng: mức đặc biệt", "Ban giám đốc quyết định phiếu quà tặng đặc biệt."),
 ]
 
 
@@ -121,8 +121,12 @@ async def check_data(http):
     check("status sai loại bị từ chối rõ ràng", error and content.startswith("INVALID_ARGUMENT"))
     error, _ = await call(http, "data", "viewer", "read_crm", {"account_id": "C-1' OR '1'='1"})
     check("mã khách sai dạng bị chặn", error)
-    error, gold = await call(http, "data", "viewer", "query_gold", {"account_id": ACCOUNT})
-    check("query_gold kèm gold_version", not error and gold.get("gold_version") is not None, gold if error else gold["gold_version"])
+    account, total = os.environ["GOLD_EXPECTED"].split("|")
+    error, gold = await call(http, "data", "viewer", "query_gold", {"account_id": account})
+    check("query_gold khớp serving và kèm gold_version", not error and gold["confirmed_total_vnd"] == int(total) and gold["gold_version"] is not None,
+          gold if error else f"{account}: {gold['confirmed_total_vnd']} VND, gold_version {gold['gold_version']}")
+    error, gold = await call(http, "data", "viewer", "query_gold", {"view": "region_summary"})
+    check("region_summary có dữ liệu", not error and len(gold["rows"]) > 0, gold if error else f"{len(gold['rows'])} vùng")
     error, lineage = await call(http, "data", "viewer", "get_lineage", {"limit": 2})
     check("get_lineage tôn trọng limit", not error and len(lineage["events"]) <= 2 and "gold_version" in lineage["publication"])
 
@@ -131,7 +135,7 @@ async def check_knowledge(http):
     print("== mcp-knowledge (embedding thật, lọc trong Qdrant)")
     expected = {"viewer": {"01"}, "analyst": {"01", "02"}, "research": {"01", "02"}, "admin": {"01", "02", "03"}}
     for role, suffixes in expected.items():
-        _, found = await call(http, "knowledge", role, "search_documents", {"query": "thẩm định và phê duyệt hạn mức tín dụng", "top_k": 10})
+        _, found = await call(http, "knowledge", role, "search_documents", {"query": "quy định về phiếu quà tặng", "top_k": 10})
         seen = {d["doc_id"][-2:] for d in found["documents"] if d["doc_id"].startswith("DOC-KIEMTHU-")}
         check(f"{role} chỉ thấy tài liệu được phép", seen == suffixes, sorted(seen))
     hidden = await call(http, "knowledge", "viewer", "get_document", {"doc_id": "DOC-KIEMTHU-02"})

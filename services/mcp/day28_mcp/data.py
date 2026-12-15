@@ -55,11 +55,12 @@ DATASETS: dict[str, dict[str, Any]] = {
         "tool": "query_gold",
         "description": "Số liệu tổng hợp theo khách từ lakehouse, có gold_version. Nguồn chuẩn cho doanh thu xác nhận.",
         "columns": {
-            "account_id": "mã khách",
+            "id": "mã khách",
+            "display_name, region, segment, status": "như crm.accounts, tại phiên bản Gold",
             "credit_vnd": "hạn mức tại phiên bản Gold",
-            "confirmed_orders": "số đơn xác nhận",
-            "confirmed_total_vnd": "doanh thu xác nhận (VND)",
-            "open_requests": "số yêu cầu hạn mức đang mở",
+            "confirmed_orders": "số đơn có trạng thái confirmed hoặc paid",
+            "confirmed_total_vnd": "doanh thu xác nhận: tổng giá trị đơn confirmed và paid (VND)",
+            "open_requests": "số yêu cầu hạn mức đang ở trạng thái submitted",
         },
     },
     "gold.region_summary": {

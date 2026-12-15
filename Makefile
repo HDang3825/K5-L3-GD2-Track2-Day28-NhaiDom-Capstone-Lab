@@ -1,4 +1,5 @@
-# Windows: chạy từ Git Bash. Mọi target gọi lại nhiều lần đều an toàn.
+# Windows: chạy từ Git Bash. Chọn nhóm: PROFILES=gateway,agents make up (nhóm khác: data, observability).
+# Mọi target gọi lại nhiều lần đều an toàn.
 SHELL := bash
 .DEFAULT_GOAL := help
 .PHONY: help env models up verify stop status
@@ -16,10 +17,7 @@ up: ## Khởi động và chờ sẵn sàng
 	@bash scripts/up.sh
 
 verify: ## Kiểm từng chặng
-	@bash scripts/verify-core.sh
-	@bash scripts/verify-gateway.sh
-	@bash scripts/verify-mcp.sh
-	@bash scripts/verify-a2a.sh
+	@bash scripts/verify.sh
 
 stop: ## Dừng container, giữ dữ liệu
 	@docker compose --profile "*" stop
