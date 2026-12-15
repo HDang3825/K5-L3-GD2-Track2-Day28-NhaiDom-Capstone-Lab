@@ -5,6 +5,23 @@ x-logging: &logging
   driver: json-file
   options: {max-size: "10m", max-file: "3"}
 
+x-mcp: &mcp
+  build: {context: ./services, dockerfile: mcp/Dockerfile}
+  profiles: [agents]
+  networks: [core-net, agents-net]
+  mem_limit: 384m
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging: *logging
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+    interval: 10s
+    timeout: 5s
+    retries: 6
+    start_period: 20s
+
 services:
   postgres:
     image: pgvector/pgvector:pg16
@@ -123,18 +140,21 @@ services:
       # sentence_bert_config.json khai 128 token, nhưng bảng position embedding của model có 512
       # dòng nên 512 không vượt biên. Thiếu cờ này vLLM từ chối --max-model-len=512.
       VLLM_ALLOW_LONG_MAX_MODEL_LEN: "1"
-    volumes: ["./models:/models:ro"]
+    volumes:
+      - ./models:/models:ro
+      - ./infra/embedding/healthcheck.py:/healthcheck.py:ro
     networks: [models]
     mem_limit: 5g
     shm_size: 512m  # vLLM cần 160 MiB, mặc định của Docker chỉ 64 MiB
     restart: unless-stopped
     logging: *logging
     healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
-      interval: 10s
-      timeout: 5s
-      retries: 12
-      start_period: 180s
+      test: ["CMD", "python3", "/healthcheck.py"]
+      interval: 30s
+      start_interval: 5s
+      timeout: 30s
+      retries: 5
+      start_period: 600s  # máy yếu khởi động lần đầu có thể mất nhiều phút
 
   litellm:
     image: ghcr.io/berriai/litellm:v1.111.0
@@ -161,7 +181,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 12
-      start_period: 180s
+      start_period: 600s  # máy yếu khởi động lần đầu có thể mất nhiều phút
 
   litellm-init:
     image: ghcr.io/berriai/litellm:v1.111.0
@@ -181,6 +201,54 @@ services:
     logging: *logging
     depends_on:
       litellm: {condition: service_healthy}
+
+  mcp-data:
+    <<: *mcp
+    environment:
+      MCP_SERVER: data
+      JWT_SECRET: ${JWT_SECRET:?chạy make env}
+      DATABASE_URL: postgresql://agent_app:${APP_DB_PASSWORD:?chạy make env}@postgres:5432/capstone
+      PIPELINE_URL: http://pipeline:8000
+      PIPELINE_TOKEN: ${PIPELINE_TOKEN:?chạy make env}
+    ports: ["127.0.0.1:28112:8000"]
+    depends_on:
+      db-init: {condition: service_completed_successfully}
+
+  mcp-knowledge:
+    <<: *mcp
+    environment:
+      MCP_SERVER: knowledge
+      JWT_SECRET: ${JWT_SECRET:?chạy make env}
+      LITELLM_URL: http://litellm:4000
+      LITELLM_KEY: ${KNOWLEDGE_LITELLM_KEY:?chạy make env}
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY:?chạy make env}
+    ports: ["127.0.0.1:28113:8000"]
+    depends_on:
+      qdrant: {condition: service_healthy}
+
+  mcp-actions:
+    <<: *mcp
+    environment:
+      MCP_SERVER: actions
+      JWT_SECRET: ${JWT_SECRET:?chạy make env}
+      DATABASE_URL: postgresql://agent_app:${APP_DB_PASSWORD:?chạy make env}@postgres:5432/capstone
+    ports: ["127.0.0.1:28114:8000"]
+    depends_on:
+      db-init: {condition: service_completed_successfully}
+
+  # Giả lập API pipeline khi chưa có bản thật của Người 1. Chỉ bật bằng profile `stub`.
+  pipeline-stub:
+    build: {context: ./services, dockerfile: mcp/Dockerfile}
+    profiles: [stub]
+    command: ["python", "/stubs/pipeline_stub.py"]
+    environment:
+      PIPELINE_TOKEN: ${PIPELINE_TOKEN:?chạy make env}
+    volumes: ["./tests/stubs:/stubs:ro"]
+    networks:
+      agents-net: {aliases: [pipeline]}
+    mem_limit: 64m
+    logging: *logging
 
 networks:
   core-net: {}

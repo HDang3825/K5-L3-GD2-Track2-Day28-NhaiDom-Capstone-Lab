@@ -28,6 +28,23 @@ litellm_settings:
   # Cổng chỉ bind 127.0.0.1 và mạng nội bộ, để Prometheus scrape không cần khóa.
   require_auth_for_metrics_endpoint: false
 
+# Ba MCP server sau một endpoint /mcp. LiteLLM không giữ token nào: người gọi gửi JWT của người dùng
+# trong header x-mcp-<tên server>-authorization, và từng server tự kiểm lại.
+# Tên không được chứa dấu "-" vì LiteLLM dùng nó để nối tên server với tên tool (mcp_data-read_crm).
+mcp_servers:
+  mcp_data:
+    server_id: mcp_data
+    url: http://mcp-data:8000/mcp
+    transport: http
+  mcp_knowledge:
+    server_id: mcp_knowledge
+    url: http://mcp-knowledge:8000/mcp
+    transport: http
+  mcp_actions:
+    server_id: mcp_actions
+    url: http://mcp-actions:8000/mcp
+    transport: http
+
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
   database_url: os.environ/DATABASE_URL

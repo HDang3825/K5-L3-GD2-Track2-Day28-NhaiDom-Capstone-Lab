@@ -13,7 +13,7 @@ if docker compose config --services | grep -q '^vllm-embedding'; then
     echo "CẢNH BÁO: .llm.env chưa có LLM_MODEL. Embedding vẫn chạy, alias llm sẽ báo lỗi." >&2
   fi
 fi
-docker compose up -d
+docker compose up -d --build
 
 deadline=$((SECONDS + WAIT_SECONDS))
 while :; do

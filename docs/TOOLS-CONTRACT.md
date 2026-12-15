@@ -1,0 +1,91 @@
+# Hợp đồng JWT và tool MCP
+
+Dành cho người viết agent-api (mục 1–4) và pipeline (mục 5). Mã nguồn: [services/common/day28_auth.py](../services/common/day28_auth.py), [services/mcp/](../services/mcp/).
+
+## 1. JWT
+
+Dùng chung module `day28_auth`, không viết lại:
+
+```python
+from day28_auth import issue, verify_header, require_tool, Unauthorized, Forbidden
+
+token = issue(sub="analyst", role="analyst", ttl=3600)
+claims = verify_header(request.headers.get("authorization"))  # Unauthorized -> 401
+require_tool(claims, "read_erp")                              # Forbidden -> 403
+```
+
+Dockerfile đặt build context là `./services` để `COPY common/day28_auth.py .`. Service cần biến `JWT_SECRET`.
+`TOOL_ROLES` trong module là ma trận quyền duy nhất, gồm cả `run_python` và `ask_research_agent`.
+
+## 2. Gọi tool qua LiteLLM
+
+Endpoint `http://litellm:4000/mcp` (streamable HTTP). Mỗi request cần hai loại khóa:
+
+| Header | Giá trị |
+|---|---|
+| `Authorization` | `Bearer <AGENT_LITELLM_KEY>` |
+| `x-mcp-mcp_data-authorization` | `Bearer <JWT người dùng>` |
+| `x-mcp-mcp_knowledge-authorization` | `Bearer <JWT người dùng>` |
+| `x-mcp-mcp_actions-authorization` | `Bearer <JWT người dùng>` |
+
+- Tên tool có tiền tố server: `mcp_data-read_crm`. Bỏ phần tới dấu `-` đầu tiên để có tên ngắn cho `tool_calls`.
+- `tools/list` trả đủ 8 tool cho mọi vai trò. agent-api tự thay tool bị cấm bằng bản từ chối theo `TOOL_ROLES`.
+- Thiếu JWT người dùng thì MCP server chặn, kể cả khi key LiteLLM đúng.
+
+## 3. Tool
+
+| Tool | Tham số (* bắt buộc) | Kết quả (`structuredContent`) |
+|---|---|---|
+| `mcp_data-describe_dataset` | `name` | `{datasets: [{name, tool, description, columns}]}` |
+| `mcp_data-read_crm` | `account_id`, `region`, `segment`, `limit` 1–100 (mặc định 20) | `{rows, returned, total_matching}` |
+| `mcp_data-read_erp` | `kind` = `orders` (mặc định) hoặc `credit_requests`, `account_id`, `status`, `limit` | `{kind, rows, returned, total_matching}` |
+| `mcp_data-query_gold` | `view` = `account_facts` (mặc định, cần `account_id`) hoặc `region_summary` | `{view, gold_version, ...}` |
+| `mcp_data-get_lineage` | `limit` 1–100 (mặc định 10) | `{publication, events}` |
+| `mcp_knowledge-search_documents` | `query`*, `top_k` 1–10 (mặc định 4), `category` | `{notice, documents: [{doc_id, title, category, min_role, content, score}]}` |
+| `mcp_knowledge-get_document` | `doc_id`* | `{notice, document}` |
+| `mcp_actions-create_credit_request` | `account_id`*, `requested_vnd`* (1 đến 5.000.000.000), `reason`* (3–500 ký tự), `idempotency_key`* (8–80 ký tự) | `{request_id, status, created, idempotent_replay}` |
+
+Mẫu tạo yêu cầu, lần đầu rồi gửi lại cùng khóa:
+
+```json
+{"request_id": "R-219611015496399", "status": "submitted", "created": true,  "idempotent_replay": false}
+{"request_id": "R-219611015496399", "status": "submitted", "created": false, "idempotent_replay": true}
+```
+
+`idempotency_key` phải suy ra từ ý định (thread, khách, số tiền, lý do), không tạo mới mỗi lần gọi. Cùng khóa nhưng khác nội dung sẽ bị `CONFLICT`.
+
+## 4. Lỗi
+
+Lỗi nghiệp vụ là kết quả bình thường có `isError: true`, HTTP vẫn 200. Văn bản có tiền tố do SDK thêm:
+
+```
+Error executing tool read_erp: FORBIDDEN: vai trò viewer không được dùng read_erp
+```
+
+| Mã | Nghĩa |
+|---|---|
+| `FORBIDDEN` | thiếu quyền; `/tools/call` đổi thành HTTP 403 |
+| `NOT_FOUND` | không có khách, tài liệu hoặc số liệu; tài liệu bị cấm cũng trả mã này |
+| `INVALID_ARGUMENT` | giá trị không hợp lệ |
+| `CONFLICT` | `idempotency_key` đã dùng cho nội dung khác |
+| `UNAVAILABLE` | hệ thống phía sau lỗi; báo thật cho người dùng, không đoán số liệu |
+| `... validation error ...` | sai kiểu, khoảng hoặc định dạng tham số |
+
+JWT sai hoặc thiếu khi gọi thẳng MCP server trả HTTP 401; vai trò lạ trả 403.
+
+## 5. mcp-data và mcp-knowledge cần gì từ pipeline
+
+Pipeline chạy ở `http://pipeline:8000`, nhận `Authorization: Bearer <PIPELINE_TOKEN>`.
+
+| Endpoint | Yêu cầu |
+|---|---|
+| `GET /facts/{account_id}` | object phẳng có `gold_version`, `account_id`, `credit_vnd`, `confirmed_orders`, `confirmed_total_vnd`, `open_requests`; 404 nếu không có khách |
+| `GET /gold/region_summary` | `{gold_version, rows: [...]}` |
+| `GET /publication` | có `gold_version`, `published_at` |
+| `GET /lineage/events?limit=` | `{events: [...]}`, mới nhất trước |
+
+`gold_version` phải nằm cùng phản hồi với số liệu, nếu thiếu `query_gold` sẽ báo `UNAVAILABLE`.
+
+Collection Qdrant `docs`: vector 384 chiều, cosine, **mỗi tài liệu đúng một point**, payload có `doc_id`, `title`, `category`, `min_role`, `content`.
+
+Chưa có pipeline thật thì bật bản giả lập [tests/stubs/pipeline_stub.py](../tests/stubs/pipeline_stub.py): `PROFILES=gateway,agents,stub make up`. Số liệu của nó là giả.

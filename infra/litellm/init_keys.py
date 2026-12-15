@@ -10,12 +10,12 @@ import urllib.request
 BASE = os.environ["LITELLM_URL"]
 MASTER = os.environ["LITELLM_MASTER_KEY"]
 
-# alias -> (biến chứa key, model được gọi, ngân sách USD)
+# alias -> (biến chứa key, model được gọi, ngân sách USD, MCP server được gọi)
 KEYS = {
-    "agent-api": ("AGENT_LITELLM_KEY", ["llm"], 1.0),
-    "research-agent": ("RESEARCH_LITELLM_KEY", ["llm"], 0.5),
-    "mcp-knowledge": ("KNOWLEDGE_LITELLM_KEY", ["embed"], 0.1),
-    "pipeline": ("PIPELINE_LITELLM_KEY", ["embed"], 0.1),
+    "agent-api": ("AGENT_LITELLM_KEY", ["llm"], 1.0, ["mcp_data", "mcp_knowledge", "mcp_actions"]),
+    "research-agent": ("RESEARCH_LITELLM_KEY", ["llm"], 0.5, ["mcp_knowledge"]),
+    "mcp-knowledge": ("KNOWLEDGE_LITELLM_KEY", ["embed"], 0.1, []),
+    "pipeline": ("PIPELINE_LITELLM_KEY", ["embed"], 0.1, []),
 }
 
 
@@ -35,9 +35,15 @@ def call(path: str, body: dict) -> int:
         raise SystemExit(f"litellm-init: {path} trả HTTP {error.code}") from None
 
 
-for alias, (variable, models, budget) in KEYS.items():
+for alias, (variable, models, budget, mcp_servers) in KEYS.items():
     key = os.environ[variable]
-    settings = {"key": key, "key_alias": alias, "models": models, "max_budget": budget}
+    settings = {
+        "key": key,
+        "key_alias": alias,
+        "models": models,
+        "max_budget": budget,
+        "object_permission": {"mcp_servers": mcp_servers},
+    }
     # Không dò bằng /key/info: endpoint đó vẫn trả 200 cho key đã xóa.
     if call("/key/update", settings) == 404:
         # Key trong .env đã đổi: thu hồi key cũ cùng alias trước khi tạo key mới.
@@ -47,4 +53,4 @@ for alias, (variable, models, budget) in KEYS.items():
         action = "tạo mới"
     else:
         action = "đồng bộ"
-    print(f"litellm-init: {alias}: {action}, model={models}, ngân sách={budget} USD")
+    print(f"litellm-init: {alias}: {action}, model={models}, ngân sách={budget} USD, mcp={mcp_servers}")

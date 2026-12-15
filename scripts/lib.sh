@@ -3,8 +3,8 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # Git Bash đổi /đường/dẫn trong tham số docker thành đường dẫn Windows; tắt đi.
 export MSYS_NO_PATHCONV=1
-# Nhóm service đang bật. Core luôn bật; `PROFILES= make up` chỉ chạy core.
-export COMPOSE_PROFILES=${PROFILES-gateway}
+# Nhóm service đang bật. Core luôn bật, nhiều nhóm cách nhau bằng dấu phẩy; `PROFILES= make up` chỉ chạy core.
+export COMPOSE_PROFILES=${PROFILES-gateway,agents}
 
 env_get() { sed -n "s/^$1=//p" .env | tail -1 | tr -d '\r'; }
 
