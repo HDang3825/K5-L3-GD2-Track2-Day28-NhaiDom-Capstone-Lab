@@ -1,0 +1,72 @@
+# CP4 (phần MCP) · JWT, ba MCP server, LiteLLM /mcp
+# Ngày: 2026-12-15 (giờ chạy: trong khoảng 22:45 đến 23:16 giờ Việt Nam)
+# Máy: Windows 11, Docker Desktop, 8 CPU, 7,6 GiB RAM cho Docker. Không đủ RAM chạy cả hệ, nên mỗi nhóm được kiểm riêng.
+# Pipeline thật của Người 1.
+$ bash scripts/verify-mcp.sh
+== JWT (gọi thẳng, từng server)
+ĐẠT  không có token -> 401 ([401])
+ĐẠT  sai khóa ký -> 401 ([401])
+ĐẠT  alg=none -> 401 ([401])
+ĐẠT  thuật toán HS512 -> 401 ([401])
+ĐẠT  hết hạn -> 401 ([401])
+ĐẠT  sai issuer -> 401 ([401])
+ĐẠT  thiếu exp -> 401 ([401])
+ĐẠT  thiếu role -> 401 ([401])
+ĐẠT  vai trò lạ -> 403 ([403])
+== Ma trận quyền (gọi thẳng, mọi vai trò x mọi tool)
+ĐẠT  mcp-data liệt kê đủ tool (5)
+ĐẠT  describe_dataset: cho phép admin/analyst/research/viewer
+ĐẠT  get_lineage: cho phép admin/analyst/viewer
+ĐẠT  query_gold: cho phép admin/analyst/viewer
+ĐẠT  read_crm: cho phép admin/analyst/viewer
+ĐẠT  read_erp: cho phép admin/analyst
+ĐẠT  mcp-knowledge liệt kê đủ tool (2)
+ĐẠT  get_document: cho phép admin/analyst/research/viewer
+ĐẠT  search_documents: cho phép admin/analyst/research/viewer
+ĐẠT  mcp-actions liệt kê đủ tool (1)
+ĐẠT  create_credit_request: cho phép admin/analyst
+== mcp-data (pipeline thật)
+ĐẠT  read_crm khớp dữ liệu nguồn
+ĐẠT  limit và total_matching
+ĐẠT  read_erp lọc theo status
+ĐẠT  status sai loại bị từ chối rõ ràng
+ĐẠT  mã khách sai dạng bị chặn
+ĐẠT  query_gold khớp serving và kèm gold_version (C-1001: 8633000000 VND, gold_version 2)
+ĐẠT  region_summary có dữ liệu (8 vùng)
+ĐẠT  get_lineage tôn trọng limit
+== mcp-knowledge (embedding thật, lọc trong Qdrant)
+ĐẠT  viewer chỉ thấy tài liệu được phép (['01'])
+ĐẠT  analyst chỉ thấy tài liệu được phép (['01', '02'])
+ĐẠT  research chỉ thấy tài liệu được phép (['01', '02'])
+ĐẠT  admin chỉ thấy tài liệu được phép (['01', '02', '03'])
+ĐẠT  tài liệu cấm và tài liệu không tồn tại trả cùng thông báo
+ĐẠT  lọc theo category
+== mcp-actions
+ĐẠT  viewer không tạo được yêu cầu
+ĐẠT  10 lượt song song cùng key đều thành công
+ĐẠT  đúng một lượt tạo mới, cùng một mã (R-148163017622551)
+ĐẠT  cùng key nhưng khác số tiền -> CONFLICT
+ĐẠT  số tiền 0 bị từ chối
+ĐẠT  số tiền âm bị từ chối
+ĐẠT  vượt 5 tỷ bị từ chối
+ĐẠT  key ngắn bị từ chối
+ĐẠT  mã khách sai dạng bị từ chối
+ĐẠT  khách không tồn tại bị từ chối
+== Qua LiteLLM /mcp
+ĐẠT  agent-api thấy đủ 8 tool (HTTP 200, 8 tool)
+ĐẠT  research-agent chỉ thấy mcp_knowledge (2)
+ĐẠT  JWT viewer được chuyển tiếp, read_crm chạy
+ĐẠT  viewer gọi read_erp bị MCP server từ chối
+ĐẠT  analyst gọi read_erp được
+ĐẠT  có key LiteLLM nhưng thiếu JWT người dùng thì bị chặn
+ĐẠT  key LiteLLM sai -> 401 (401)
+== Metrics
+ĐẠT  mcp-data có day28_mcp_tool_calls_total
+ĐẠT  mcp-knowledge có day28_mcp_tool_calls_total
+ĐẠT  mcp-actions có day28_mcp_tool_calls_total
+ĐẠT  đếm lượt từ chối theo tool và vai trò
+== Đối chiếu trực tiếp trong Postgres
+ĐẠT  cùng idempotency_key chỉ có 1 dòng submitted
+ĐẠT  các lượt bị từ chối không ghi dòng nào
+verify-mcp: đạt tất cả
+exit=0

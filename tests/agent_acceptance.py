@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 import unicodedata
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -78,8 +79,27 @@ class Lab:
         self.sessions = set()
         self.documents = {}
 
+    def pipeline_python(self, code, data=None):
+        result = subprocess.run(
+            [*self.compose_command(), "exec", "-T", "-e", "ACCEPTANCE_DSN", "pipeline", "python", "-c", code],
+            input=json.dumps(data) if data is not None else None,
+            cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=25,
+        )
+        check(result.returncode == 0, "Không đọc được dữ liệu từ container pipeline")
+        return json.loads(result.stdout)
+
     def rows(self, sql, params=()):
-        return self.database.execute(sql, params).fetchall()
+        if self.database is not None:
+            return self.database.execute(sql, params).fetchall()
+        return self.pipeline_python("""
+import json, os, sys
+import psycopg
+from psycopg.rows import dict_row
+query, params = json.load(sys.stdin)
+with psycopg.connect(os.environ["ACCEPTANCE_DSN"], row_factory=dict_row, connect_timeout=5,
+                     options="-c default_transaction_read_only=on") as db:
+    print(json.dumps(db.execute(query, params).fetchall()))
+""", [sql, params])
 
     def request(self, method, url, status=200, **kwargs):
         response = self.client.request(method, url, **kwargs)
@@ -144,7 +164,15 @@ class Lab:
 
     def load_documents(self):
         if not self.documents:
-            rows = json.loads(Path(required("DOCUMENTS_PATH")).read_text(encoding="utf-8"))
+            if self.args.compose_data:
+                rows = self.pipeline_python("""
+import os
+from pathlib import Path
+import sys
+sys.stdout.buffer.write(Path(os.environ["DOCUMENTS_PATH"]).read_bytes())
+""")
+            else:
+                rows = json.loads(Path(required("DOCUMENTS_PATH")).read_text(encoding="utf-8"))
             self.documents = {row["id"]: row for row in rows}
         return self.documents
 
@@ -373,17 +401,24 @@ class Lab:
         url = required("LANGFUSE_BASE_URL").rstrip("/") + "/api/public/traces"
         auth = (required("LANGFUSE_PUBLIC_KEY"), required("LANGFUSE_SECRET_KEY"))
         pending = set(self.sessions)
-        deadline = time.monotonic() + 30
+        crm_session = f"analyst:{self.thread('crm')}"
+        deadline = time.monotonic() + 60
         while pending and time.monotonic() < deadline:
             for session in sorted(pending):
                 traces = self.request("GET", url, auth=auth, params={
                     "sessionId": session, "fromTimestamp": self.started.isoformat(),
                 })
-                if any(item.get("name") == "agent-chat" for item in traces["data"]):
-                    pending.remove(session)
+                matches = [item for item in traces["data"] if item.get("name") == "agent-chat"]
+                if not matches:
+                    continue
+                if session == crm_session:
+                    trace = self.request("GET", f"{url}/{matches[0]['id']}", auth=auth)
+                    if not any(span.get("name") == "read_crm" for span in trace["observations"]):
+                        continue
+                pending.remove(session)
             if pending:
                 time.sleep(1)
-        check(not pending, f"Langfuse thiếu trace agent-chat cho {len(pending)} session")
+        check(not pending, f"Langfuse thiếu trace agent-chat hoặc span read_crm cho {len(pending)} session")
 
 
 def main():
@@ -391,16 +426,19 @@ def main():
     parser.add_argument("--case", type=int, choices=range(1, 11), action="append",
                         help="Chỉ chạy case đã chọn. Có thể lặp lại cờ này.")
     parser.add_argument("--compose-file", help="File Compose nếu không dùng cấu hình mặc định")
+    parser.add_argument("--compose-data", action="store_true",
+                        help="Đọc dữ liệu nghiệm thu qua container pipeline")
     parser.add_argument("--skip-traces", action="store_true", help="Bỏ đối chiếu Langfuse khi smoke test từng phần")
     args = parser.parse_args()
     cases = args.case or range(1, len(CASE_NAMES) + 1)
     passed = 0
     try:
-        with (
-            httpx.Client(timeout=150) as client,
-            psycopg.connect(required("ACCEPTANCE_DSN"), row_factory=dict_row, autocommit=True,
-                            options="-c default_transaction_read_only=on", connect_timeout=5) as db,
-        ):
+        dsn = required("ACCEPTANCE_DSN")
+        database = nullcontext() if args.compose_data else psycopg.connect(
+            dsn, row_factory=dict_row, autocommit=True, options="-c default_transaction_read_only=on",
+            connect_timeout=5,
+        )
+        with database as db, httpx.Client(timeout=160) as client:
             lab = Lab(args, client, db)
             lab.agent("GET", "/health")
             print(f"run_id={lab.run_id} started_at={lab.started.isoformat()}", flush=True)
@@ -421,9 +459,10 @@ def main():
             else:
                 try:
                     lab.verify_traces()
-                except FailedCheck as exc:
+                except (FailedCheck, httpx.HTTPError, KeyError, ValueError) as exc:
                     traces_ok = False
-                    print(f"TRACE FAIL: {exc}", flush=True)
+                    detail = str(exc) if isinstance(exc, FailedCheck) else type(exc).__name__
+                    print(f"TRACE FAIL: {detail}", flush=True)
             print(f"cases_passed={passed}/{len(cases)}", flush=True)
             logs_ok = True
             if args.case is None:

@@ -43,8 +43,8 @@ class TurnContext:
 def assistant_model():
     return ChatOpenAI(
         model="llm",
-        base_url=ToolServices.setting("LITELLM_BASE_URL"),
-        api_key=ToolServices.setting("AGENT_LITELLM_KEY"),
+        base_url=ToolServices.setting("LITELLM_URL").rstrip("/") + "/v1",
+        api_key=ToolServices.setting("LITELLM_KEY"),
         max_tokens=4096,
         timeout=60,
         max_retries=1,
@@ -124,7 +124,6 @@ async def execute_tool(state: Conversation, runtime: Runtime[TurnContext]) -> di
         denied = [*denied, name]
         content = {"error": f"TỪ CHỐI: Vai trò {context.role} không được gọi {name}."}
     else:
-        calls = [*calls, name]
         try:
             if name == "create_credit_request":
                 request = CreditRequest.model_validate(args)
@@ -157,6 +156,7 @@ async def execute_tool(state: Conversation, runtime: Runtime[TurnContext]) -> di
                     name=name, as_type="tool", input={"tool": name}
                 ) if context.telemetry is not None else nullcontext()
             )
+            calls = [*calls, name]
             with span:
                 content = await context.services.call(name, args)
             TOOL_CALLS.labels(tool=name, outcome="ok").inc()

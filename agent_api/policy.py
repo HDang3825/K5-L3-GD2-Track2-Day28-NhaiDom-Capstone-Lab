@@ -2,23 +2,19 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-VIEWER_TOOLS = frozenset({
-    "describe_dataset", "read_crm", "query_gold", "get_lineage",
-    "search_documents", "get_document", "run_python",
-})
-ALL_TOOLS = VIEWER_TOOLS | {"read_erp", "create_credit_request", "ask_research_agent"}
+from services.common.day28_auth import ROLES, TOOL_ROLES
+
+ALL_TOOLS = frozenset(TOOL_ROLES)
 TOOL_ACCESS = {
-    "viewer": VIEWER_TOOLS,
-    "analyst": ALL_TOOLS,
-    "admin": ALL_TOOLS,
-    "research": frozenset({"describe_dataset", "search_documents", "get_document"}),
+    role: frozenset(tool for tool, roles in TOOL_ROLES.items() if role in roles)
+    for role in ROLES
 }
 
 
 class CreditRequest(BaseModel):
     account_id: str = Field(pattern=r"^C-[0-9]+$")
     requested_vnd: int = Field(strict=True, gt=0, le=5_000_000_000)
-    reason: str = Field(min_length=1)
+    reason: str = Field(min_length=3, max_length=500)
 
     @field_validator("reason", mode="before")
     @classmethod

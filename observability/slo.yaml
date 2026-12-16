@@ -19,7 +19,7 @@ groups:
       - alert: PipelineStalled
         expr: |
           (sum(increase(day28_pipeline_steps_total{step="bronze",outcome="ok"}[15m])) or vector(0)) == 0
-          and on () prometheus_build_info offset 15m
+          and on () (up{job="pipeline"} offset 15m == 1)
       - alert: PipelineErrors
         expr: sum(increase(day28_pipeline_steps_total{outcome=~"error|failed"}[10m])) > 0
       - alert: ScrapeDown

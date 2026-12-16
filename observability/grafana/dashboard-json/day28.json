@@ -14,7 +14,7 @@
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
-        "uid": "day28-prometheus"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 0,
@@ -42,7 +42,7 @@
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
-        "uid": "day28-prometheus"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 12,
@@ -66,11 +66,11 @@
     },
     {
       "id": 3,
-      "title": "Chat latency p95 (5m)",
+      "title": "Agent and LiteLLM latency p95 (5m)",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
-        "uid": "day28-prometheus"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 0,
@@ -88,7 +88,12 @@
         {
           "refId": "A",
           "expr": "day28:chat_latency_p95:seconds5m",
-          "legendFormat": "p95"
+          "legendFormat": "Agent"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(litellm_request_total_latency_metric_bucket[5m])))",
+          "legendFormat": "LiteLLM"
         }
       ]
     },
@@ -98,7 +103,7 @@
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
-        "uid": "day28-prometheus"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 12,
@@ -126,7 +131,7 @@
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
-        "uid": "day28-prometheus"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 0,
@@ -154,7 +159,7 @@
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
-        "uid": "day28-prometheus"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 12,
@@ -182,7 +187,7 @@
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
-        "uid": "day28-prometheus"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 0,
@@ -210,7 +215,7 @@
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
-        "uid": "day28-prometheus"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 12,
@@ -238,7 +243,7 @@
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
-        "uid": "day28-prometheus"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 0,
@@ -266,7 +271,7 @@
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
-        "uid": "day28-prometheus"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 12,
@@ -294,7 +299,7 @@
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
-        "uid": "day28-prometheus"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 0,
@@ -322,7 +327,7 @@
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
-        "uid": "day28-prometheus"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 12,
@@ -341,6 +346,61 @@
           "refId": "A",
           "expr": "sum by (outcome) (increase(day28_a2a_tasks_total[15m]))",
           "legendFormat": "{{outcome}}"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "title": "LiteLLM spend (USD)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 42,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(litellm_spend_metric_total)",
+          "legendFormat": "Spend"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "title": "LiteLLM input and output tokens",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 42,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(litellm_input_tokens_metric_total[5m]))",
+          "legendFormat": "Input tokens/s"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(litellm_output_tokens_metric_total[5m]))",
+          "legendFormat": "Output tokens/s"
         }
       ]
     }

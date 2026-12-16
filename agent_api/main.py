@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jwt import InvalidTokenError
+from services.common.day28_auth import Forbidden, Unauthorized
 from langchain_core.messages import AIMessage, HumanMessage
 from langfuse import Langfuse, propagate_attributes
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
@@ -17,7 +17,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_
 from pydantic import BaseModel, Field
 
 from .auth import AuthSettings
-from .integrations import IntegrationError, ToolServices
+from .integrations import IntegrationError, ToolForbidden, ToolServices
 from .policy import ALL_TOOLS, TOOL_ACCESS, ApprovalPrompt
 from .workflow import TOOL_DENIED, TurnContext, build_workflow
 
@@ -65,7 +65,7 @@ class ToolRequest(BaseModel):
 
 @asynccontextmanager
 async def production_checkpoints():
-    dsn = os.environ.get("AGENT_DATABASE_URL")
+    dsn = os.environ.get("DATABASE_URL")
     if not dsn:
         yield None
         return
@@ -76,12 +76,12 @@ async def production_checkpoints():
 
 
 def production_telemetry() -> Langfuse | None:
-    trace_names = ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_BASE_URL")
+    trace_names = ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_HOST")
     public_key, secret_key, base_url = (os.environ.get(name) for name in trace_names)
     if not any((public_key, secret_key, base_url)):
         return None
     if not all((public_key, secret_key, base_url)):
-        raise RuntimeError("Set LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY and LANGFUSE_BASE_URL together")
+        raise RuntimeError("Set LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY and LANGFUSE_HOST together")
     return Langfuse(public_key=public_key, secret_key=secret_key, base_url=base_url)
 
 
@@ -125,14 +125,16 @@ def create_app(
             raise authentication_required()
         try:
             return auth.verify(credentials.credentials), credentials.credentials
-        except InvalidTokenError:
+        except Unauthorized:
             raise authentication_required() from None
+        except Forbidden:
+            raise HTTPException(status_code=403, detail="Vai trò không hợp lệ") from None
 
     User = Annotated[tuple[dict, str], Depends(authenticated_user)]
 
     def workflow():
         if app.state.workflow is None:
-            raise HTTPException(status_code=503, detail="Thiếu cấu hình AGENT_DATABASE_URL")
+            raise HTTPException(status_code=503, detail="Thiếu cấu hình DATABASE_URL")
         return app.state.workflow
 
     def thread_config(claims: dict, thread_id: str) -> tuple[str, dict]:
@@ -249,6 +251,8 @@ def create_app(
             raise HTTPException(status_code=403, detail="Công cụ bị từ chối hoặc cần duyệt qua chat")
         try:
             result = await services(user[1]).call(body.tool, body.args)
+        except ToolForbidden as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from None
         except IntegrationError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from None
         return {"tool": body.tool, "result": result}
@@ -262,7 +266,7 @@ def create_app(
         except IntegrationError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from None
 
-    @app.get("/metrics", dependencies=[Depends(authenticated_user)])
+    @app.get("/metrics")
     def metrics() -> Response:
         return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 

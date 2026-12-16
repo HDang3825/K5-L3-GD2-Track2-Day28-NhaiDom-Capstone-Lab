@@ -1,0 +1,29 @@
+# CP2-CP3 trên Compose: Debezium -> Kafka -> Airflow -> Delta (MinIO) -> Gold
+# Ngày: 2026-12-15 (giờ chạy: trong khoảng 22:45 đến 23:16 giờ Việt Nam)
+# Máy: Windows 11, Docker Desktop, 8 CPU, 7,6 GiB RAM cho Docker. Không đủ RAM chạy cả hệ, nên mỗi nhóm được kiểm riêng.
+# Volume tạo mới từ đầu; lượt kiểm này chạy sau khi đã stop và bật lại nhóm data.
+$ bash scripts/verify-data.sh
+== Kafka và Debezium
+ĐẠT  connector và task đều RUNNING (2)
+ĐẠT  REST của Connect không lộ mật khẩu cdc (0)
+ĐẠT  đủ 3 topic vin.* (3)
+== Airflow
+ĐẠT  metadatabase và scheduler healthy (healthy healthy)
+ĐẠT  không có DAG lỗi import (0)
+ĐẠT  hai DAG đang bật (2)
+== Gold công bố lần đầu
+ĐẠT  đã có phiên bản Gold (có)
+ĐẠT  số khách trong serving khớp CRM (200)
+ĐẠT  doanh thu serving khớp SQL trên nguồn (1680105000000)
+== Sửa nguồn (qua Debezium, Kafka và DAG theo lịch)
+ĐẠT  khách mới xuất hiện trong Gold (90000000)
+ĐẠT  gold_version tăng (có)
+     2 -> 3 sau 49s
+ĐẠT  vượt trần: contract_check failed (failed)
+ĐẠT  vượt trần: silver_to_gold upstream_failed (upstream_failed)
+ĐẠT  vượt trần: Gold giữ nguyên phiên bản và giá trị (3 90000000)
+ĐẠT  xóa nguồn: khách biến mất khỏi Gold, công bố lại được (404)
+== Tài liệu
+ĐẠT  Qdrant có ít nhất 40 tài liệu (đủ)
+verify-data: đạt tất cả
+exit=0

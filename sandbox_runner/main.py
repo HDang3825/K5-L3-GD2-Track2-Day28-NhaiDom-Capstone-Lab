@@ -131,7 +131,7 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=503, detail="Không đọc được thông tin Docker") from None
         return {"kernel": info["KernelVersion"], "runtime": runtime_for(info)}
 
-    @app.get("/metrics", dependencies=[Depends(authorize)])
+    @app.get("/metrics")
     def metrics() -> Response:
         return Response(generate_latest(registry), media_type=CONTENT_TYPE_LATEST)
 

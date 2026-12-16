@@ -1,0 +1,28 @@
+# CP6 (phần nền) · Prometheus, Grafana, Langfuse
+# Ngày: 2026-12-15 (giờ chạy: trong khoảng 22:45 đến 23:16 giờ Việt Nam)
+# Máy: Windows 11, Docker Desktop, 8 CPU, 7,6 GiB RAM cho Docker. Không đủ RAM chạy cả hệ, nên mỗi nhóm được kiểm riêng.
+# Chưa có agent-api, sandbox-runner, SLO và dashboard (Người 3), nên đây CHƯA phải kết quả CP6 đầy đủ.
+$ bash scripts/verify-observability.sh
+== Kho phía sau
+ĐẠT  redis cần mật khẩu (1)
+ĐẠT  clickhouse từ chối mật khẩu sai (1)
+== Prometheus
+ĐẠT  đủ 10 target (10)
+ĐẠT  target prometheus up (1)
+ĐẠT  target qdrant up (1)
+ĐẠT  target litellm up (1)
+ĐẠT  target mcp-data up (1)
+ĐẠT  target mcp-knowledge up (1)
+ĐẠT  target mcp-actions up (1)
+ĐẠT  target research-agent up (1)
+ĐẠT  target pipeline up (1)
+----  target agent-api: service không chạy trong lần kiểm này
+----  target sandbox-runner: service không chạy trong lần kiểm này
+== Grafana
+ĐẠT  datasource Prometheus hoạt động (OK)
+ĐẠT  không cho truy cập ẩn danh (401)
+== Langfuse
+ĐẠT  khóa project dùng được (1)
+ĐẠT  lượt chat qua LiteLLM có trace trong Langfuse (có)
+verify-observability: đạt tất cả
+exit=0

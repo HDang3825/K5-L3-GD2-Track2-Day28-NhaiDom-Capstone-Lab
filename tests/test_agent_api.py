@@ -37,7 +37,7 @@ class AgentApiTest(unittest.TestCase):
             "ANALYST_PASSWORD": "analyst-password-for-test",
             "VIEWER_PASSWORD": "viewer-password-for-test",
         }))
-        for key in ("AGENT_DATABASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_BASE_URL"):
+        for key in ("DATABASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_HOST"):
             stack.pop(key, None)
         self.app = create_app()
         self.client = self.enterContext(TestClient(self.app))
@@ -68,7 +68,7 @@ class AgentApiTest(unittest.TestCase):
 
     def test_health_and_routes_enforce_authentication(self):
         self.assertEqual(self.client.get("/health").json(), {"status": "ok"})
-        self.assertEqual(self.client.get("/metrics").status_code, 401)
+        self.assertEqual(self.client.get("/metrics").status_code, 200)
         self.assertEqual(self.client.get("/metrics", headers=self.viewer).status_code, 200)
         bad_login = self.client.post("/auth/login", json={"username": "viewer", "password": "wrong"})
         self.assertEqual(bad_login.status_code, 401)
@@ -128,6 +128,7 @@ class AgentApiTest(unittest.TestCase):
             response = self.chat(self.analyst, message)
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.json()["status"], "done")
+            self.assertNotIn("create_credit_request", response.json()["tool_calls"])
             self.tool.assert_not_awaited()
 
     def test_amount_formats(self):

@@ -37,7 +37,7 @@ class PostgresCheckpointTest(unittest.TestCase):
 
         thread = f"checkpoint-{uuid4().hex}"
         path = f"/threads/{thread}"
-        with patch.dict(os.environ, AGENT_DATABASE_URL=os.environ["TEST_AGENT_POSTGRES_DSN"]):
+        with patch.dict(os.environ, DATABASE_URL=os.environ["TEST_AGENT_POSTGRES_DSN"]):
             with app_client() as first:
                 headers = login(first)
                 reply = first.post("/chat", headers=headers, json={

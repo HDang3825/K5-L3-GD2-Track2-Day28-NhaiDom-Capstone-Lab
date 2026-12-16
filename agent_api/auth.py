@@ -1,13 +1,8 @@
 import os
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from dataclasses import asdict, dataclass, field
 from secrets import compare_digest
 
-import jwt
-from jwt import InvalidTokenError
-
-ISSUER = "vin-day28"
-ROLES = frozenset({"viewer", "analyst", "admin", "research"})
+from services.common.day28_auth import issue, verify
 
 
 @dataclass(frozen=True)
@@ -35,28 +30,7 @@ class AuthSettings:
         if not expected_password or not passwords_match:
             return None
 
-        now = datetime.now(timezone.utc)
-        return jwt.encode(
-            {
-                "iss": ISSUER,
-                "sub": username,
-                "role": username,
-                "iat": now,
-                "exp": now + timedelta(hours=1),
-            },
-            self.jwt_secret,
-            algorithm="HS256",
-        )
+        return issue(username, username, secret=self.jwt_secret)
 
     def verify(self, token: str) -> dict:
-        claims = jwt.decode(
-            token,
-            self.jwt_secret,
-            algorithms=["HS256"],
-            issuer=ISSUER,
-            options={"require": ["sub", "role", "exp"]},
-        )
-        role = claims["role"]
-        if not claims["sub"] or not isinstance(role, str) or role not in ROLES:
-            raise InvalidTokenError("Invalid identity or role")
-        return claims
+        return asdict(verify(token, secret=self.jwt_secret))

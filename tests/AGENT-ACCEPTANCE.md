@@ -2,7 +2,29 @@
 
 Bộ chạy gọi Agent API thật và dùng các nguồn đối chiếu từ phần bàn giao của Người 1. Khách thử được chọn từ CRM/ERP đã seed. Doanh thu và phiên bản được đọc từ API pipeline rồi đối chiếu với bảng serving. Case chính sách lấy giá trị và mã tài liệu từ đúng file JSON đã nạp vào Qdrant.
 
-## Cấu hình
+## Chạy với Compose
+
+Từ gốc repo trên máy chạy stack, mở cùng môi trường shell đã dùng để chạy `make up`. Cài dependency của bộ test một lần rồi chạy:
+
+```sh
+python -m pip install -r tests/requirements-acceptance.txt
+make test
+```
+
+`make test` lấy tên kết nối và thông tin xác thực từ cấu hình nhóm, đọc Postgres từ container pipeline bằng role `agent_app` trong giao dịch chỉ đọc và dùng file JSON seed đã mount vào pipeline. Chạy sau khi Gold đã công bố và tài liệu đã được lập chỉ mục. Có thể kiểm tra hai điều kiện này bằng `make verify`.
+
+Trên máy tích hợp, thu đầu ra ba lần theo yêu cầu nộp bài:
+
+```sh
+set -o pipefail
+status=0
+for run in 1 2 3; do
+  make test 2>&1 | tee "evidence/agent-test-$run.txt" || status=1
+done
+test "$status" -eq 0
+```
+
+## Cấu hình khi chạy trực tiếp ngoài Compose
 
 | Biến | Giá trị |
 |---|---|
@@ -16,7 +38,7 @@ Bộ chạy gọi Agent API thật và dùng các nguồn đối chiếu từ ph
 
 ## Lệnh chạy
 
-Từ gốc repo, dùng môi trường đã cài `agent_api/requirements.txt`. Lệnh để Người 2 đưa vào target `make test`:
+Dùng cách này khi máy chạy test có DSN Postgres trực tiếp và có file tài liệu seed. Chạy lệnh sau từ gốc repo.
 
 ```sh
 python -m tests.agent_acceptance

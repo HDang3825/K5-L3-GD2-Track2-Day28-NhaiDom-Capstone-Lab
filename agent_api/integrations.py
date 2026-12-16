@@ -5,15 +5,17 @@ from dataclasses import dataclass, field
 from uuid import uuid4
 
 import httpx
-from mcp import ClientSession
-from mcp.client.streamable_http import streamablehttp_client
 
 from .policy import ALL_TOOLS, CreditRequest
 
-MCP_SERVERS = ("mcp-data", "mcp-knowledge", "mcp-actions")
+MCP_SERVERS = ("mcp_data", "mcp_knowledge", "mcp_actions")
 
 
 class IntegrationError(Exception):
+    pass
+
+
+class ToolForbidden(IntegrationError):
     pass
 
 
@@ -29,46 +31,58 @@ class ToolServices:
             raise IntegrationError(f"Thiếu cấu hình {name}")
         return value
 
-    def gateway(self):
-        url = self.setting("LITELLM_MCP_URL")
-        headers = {"Authorization": f"Bearer {self.setting('AGENT_LITELLM_KEY')}"}
-        headers.update({
-            f"x-mcp-{server}-authorization": f"Bearer {self.user_token}"
-            for server in MCP_SERVERS
-        })
-        return streamablehttp_client(url, headers=headers)
+    async def gateway(self, method: str, params: dict) -> dict:
+        url = self.setting("LITELLM_URL").rstrip("/") + "/mcp"
+        headers = {
+            "Authorization": f"Bearer {self.setting('LITELLM_KEY')}",
+            "Accept": "application/json, text/event-stream",
+            "MCP-Protocol-Version": "2025-06-18",
+            **{f"x-mcp-{server}-authorization": f"Bearer {self.user_token}" for server in MCP_SERVERS},
+        }
+        request_id = uuid4().hex
+        body = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+        try:
+            async with httpx.AsyncClient(timeout=60) as client:
+                response = await client.post(url, headers=headers, json=body)
+                if response.status_code == 403:
+                    raise ToolForbidden("LiteLLM từ chối quyền gọi MCP")
+                response.raise_for_status()
+            if response.headers.get("content-type", "").startswith("text/event-stream"):
+                messages = (
+                    json.loads(line[5:]) for line in response.text.splitlines()
+                    if line.startswith("data:") and line[5:].strip()
+                )
+                reply = next((message for message in messages if message.get("id") == request_id), {})
+            else:
+                reply = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise IntegrationError(f"Không gọi được LiteLLM MCP ({method})") from exc
+        if not isinstance(reply.get("result"), dict):
+            raise IntegrationError(f"LiteLLM trả lỗi MCP ({method})")
+        return reply["result"]
 
     async def discover(self) -> dict[str, tuple[str, dict]]:
         if self.remote_tools is not None:
             return self.remote_tools
         tools = {}
-        try:
-            async with self.gateway() as (reader, writer, _):
-                async with ClientSession(reader, writer) as session:
-                    await session.initialize()
-                    cursor = None
-                    while True:
-                        result = await session.list_tools(cursor=cursor)
-                        for item in result.tools:
-                            normalized = item.name.replace("_", "-")
-                            for short in ALL_TOOLS - {"run_python", "ask_research_agent"}:
-                                if item.name == short or normalized.endswith(
-                                    "-" + short.replace("_", "-")
-                                ):
-                                    if short in tools:
-                                        raise IntegrationError(f"Trùng tên công cụ MCP {short}")
-                                    tools[short] = (item.name, {
-                                        "name": short,
-                                        "description": item.description or short,
-                                        "parameters": item.inputSchema,
-                                    })
-                        cursor = result.nextCursor
-                        if not cursor:
-                            break
-        except Exception as exc:
-            if isinstance(exc, IntegrationError):
-                raise
-            raise IntegrationError("Không lấy được danh sách công cụ MCP") from exc
+        params = {}
+        while True:
+            result = await self.gateway("tools/list", params)
+            for item in result["tools"]:
+                prefix, _, short = item["name"].partition("-")
+                if prefix not in MCP_SERVERS or short not in ALL_TOOLS:
+                    continue
+                if short in tools:
+                    raise IntegrationError(f"Trùng tên công cụ MCP {short}")
+                tools[short] = (item["name"], {
+                    "name": short,
+                    "description": item.get("description") or short,
+                    "parameters": item["inputSchema"],
+                })
+            cursor = result.get("nextCursor")
+            if not cursor:
+                break
+            params = {"cursor": cursor}
         self.remote_tools = tools
         return tools
 
@@ -111,18 +125,14 @@ class ToolServices:
         tools = await self.discover()
         if name not in tools:
             raise IntegrationError(f"Công cụ {name} chưa có trên gateway")
-        try:
-            async with self.gateway() as (reader, writer, _):
-                async with ClientSession(reader, writer) as session:
-                    await session.initialize()
-                    result = await session.call_tool(tools[name][0], arguments=args)
-        except Exception as exc:
-            raise IntegrationError(f"Gọi MCP thất bại ({name})") from exc
-        if result.isError:
+        result = await self.gateway("tools/call", {"name": tools[name][0], "arguments": args})
+        content = [item["text"] for item in result.get("content", []) if item.get("type") == "text"]
+        if result.get("isError"):
+            if any("FORBIDDEN:" in text for text in content):
+                raise ToolForbidden(f"MCP từ chối quyền gọi {name}")
             raise IntegrationError(f"MCP báo lỗi khi gọi {name}")
-        if result.structuredContent is not None:
-            return result.structuredContent
-        content = [item.text for item in result.content if item.type == "text"]
+        if result.get("structuredContent") is not None:
+            return result["structuredContent"]
         if len(content) == 1:
             try:
                 return json.loads(content[0])
@@ -145,30 +155,34 @@ class ToolServices:
         question = args.get("question")
         if not isinstance(question, str) or not question.strip():
             raise IntegrationError("Câu hỏi nghiên cứu phải có nội dung")
-        url = self.setting("A2A_URL")
-        headers = {"Authorization": f"Bearer {self.setting('A2A_TOKEN')}"}
-
-        async def rpc(client: httpx.AsyncClient, method: str, params: dict) -> dict:
-            response = await client.post(url, headers=headers, json={
-                "jsonrpc": "2.0", "id": str(uuid4()), "method": method, "params": params,
-            })
-            response.raise_for_status()
-            result = response.json()
-            if "error" in result or not isinstance(result.get("result"), dict):
-                raise IntegrationError("Research agent trả lỗi A2A")
-            return result["result"]
-
+        url = self.setting("RESEARCH_AGENT_URL")
+        headers = {
+            "Authorization": f"Bearer {self.setting('A2A_TOKEN')}",
+            "A2A-Version": "1.0",
+        }
+        body = {
+            "jsonrpc": "2.0",
+            "id": uuid4().hex,
+            "method": "SendMessage",
+            "params": {"message": {
+                "messageId": str(uuid4()), "role": "ROLE_USER", "parts": [{"text": question}],
+            }},
+        }
         try:
-            async with asyncio.timeout(60), httpx.AsyncClient(timeout=55) as client:
-                task = await rpc(client, "message/send", {"message": {
-                    "kind": "message", "messageId": str(uuid4()), "role": "user",
-                    "parts": [{"kind": "text", "text": question}],
-                }})
-                while task.get("status", {}).get("state") in {"submitted", "working"}:
-                    await asyncio.sleep(1)
-                    task = await rpc(client, "tasks/get", {"id": task["id"]})
+            async with asyncio.timeout(115), httpx.AsyncClient(timeout=110) as client:
+                response = await client.post(url, headers=headers, json=body)
+                response.raise_for_status()
+                task = response.json()["result"]["task"]
         except (httpx.HTTPError, ValueError, KeyError, TimeoutError) as exc:
             raise IntegrationError("Không nhận được kết quả từ research agent") from exc
-        if task.get("status", {}).get("state") != "completed":
+        if task.get("status", {}).get("state") != "TASK_STATE_COMPLETED":
             raise IntegrationError("Research agent không hoàn thành tác vụ")
-        return {"artifacts": task.get("artifacts", [])}
+        artifacts = {item["name"]: item.get("parts", []) for item in task.get("artifacts", [])}
+        answer = "\n".join(part["text"] for part in artifacts.get("answer", []) if "text" in part)
+        sources = [
+            doc_id for part in artifacts.get("sources", [])
+            for doc_id in part.get("data", {}).get("doc_ids", [])
+        ]
+        if not answer:
+            raise IntegrationError("Research agent không trả câu trả lời")
+        return {"answer": answer, "sources": sources}
