@@ -3,6 +3,8 @@
 # Không dùng `docker compose up --wait`: lệnh đó không hợp với service chạy một lần rồi thoát mã 0.
 source "$(dirname "$0")/lib.sh"
 WAIT_SECONDS=${WAIT_SECONDS:-600}
+# Giảm đỉnh RAM lúc Docker khởi động nhiều service trên laptop.
+export COMPOSE_PARALLEL_LIMIT=${COMPOSE_PARALLEL_LIMIT:-3}
 
 docker info >/dev/null 2>&1 || { echo "Docker chưa chạy. Hãy mở Docker rồi thử lại." >&2; exit 1; }
 bash scripts/init-env.sh

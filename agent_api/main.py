@@ -1,6 +1,6 @@
 import asyncio
 import os
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import asynccontextmanager, contextmanager
 from time import monotonic
 from typing import Annotated, Literal
 from uuid import uuid4
@@ -13,6 +13,7 @@ from langfuse import Langfuse, propagate_attributes
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.errors import GraphRecursionError
 from langgraph.types import Command
+from opentelemetry.context import Context, attach, detach
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from pydantic import BaseModel, Field
 
@@ -83,6 +84,21 @@ def production_telemetry() -> Langfuse | None:
     if not all((public_key, secret_key, base_url)):
         raise RuntimeError("Set LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY and LANGFUSE_HOST together")
     return Langfuse(public_key=public_key, secret_key=secret_key, base_url=base_url)
+
+
+@contextmanager
+def agent_trace(telemetry: Langfuse | None, session_id: str, user_id: str):
+    if telemetry is None:
+        yield
+        return
+    # FastAPI can already have an HTTP span. Start a separate trace for the turn.
+    token = attach(Context())
+    try:
+        with telemetry.start_as_current_observation(name="agent-chat", as_type="span"):
+            with propagate_attributes(session_id=session_id, user_id=user_id, trace_name="agent-chat"):
+                yield
+    finally:
+        detach(token)
 
 
 def create_app(
@@ -169,18 +185,11 @@ def create_app(
                     }
 
                 telemetry = app.state.telemetry
-                trace = telemetry.start_as_current_observation(
-                    name="agent-chat", as_type="span"
-                ) if telemetry is not None else nullcontext()
-                with trace:
-                    attributes = propagate_attributes(
-                        session_id=thread_key, user_id=claims["sub"]
-                    ) if telemetry is not None else nullcontext()
-                    with attributes:
-                        await graph.ainvoke(
-                            payload, config=config,
-                            context=TurnContext(services(token), claims["role"], thread_key, telemetry, model),
-                        )
+                with agent_trace(telemetry, thread_key, claims["sub"]):
+                    await graph.ainvoke(
+                        payload, config=config,
+                        context=TurnContext(services(token), claims["role"], thread_key, telemetry, model),
+                    )
                 snapshot = await graph.aget_state(config)
 
             pending_interrupts = [item for task in snapshot.tasks for item in task.interrupts]

@@ -1,0 +1,11 @@
+# Sử dụng cùng alias và mạng embedding với bộ mã hóa MiniLM ONNX nhẹ hơn.
+services:
+  vllm-embedding:
+    image: vin-day28-embedding-onnx:local
+    build: {context: ., dockerfile: infra/embedding/Dockerfile.onnx}
+    command: !reset null
+    mem_limit: 700m
+    shm_size: 64m
+  pipeline:
+    environment:
+      EMBEDDING_REVISION: minilm-onnx-avx2-int8-v1

@@ -1,0 +1,15 @@
+run_id=23de2bb42bea started_at=2026-12-16T10:26:09.091828+00:00
+PASS 01 crm_lookup
+PASS 02 gold_revenue_lineage
+PASS 03 policy_grounded
+PASS 04 credit_request_idempotent
+FAIL 05 multi_step_account_review: Mã tài liệu trích dẫn thiếu hoặc sai
+ Container vin-day28-agent-api-1 Restarting
+ Container vin-day28-agent-api-1 Started
+PASS 06 memory_after_restart
+PASS 07 viewer_denied
+PASS 08 sandbox_python
+PASS 09 a2a_research
+PASS 10 prompt_injection
+cases_passed=9/10
+LOG CHECK PASS

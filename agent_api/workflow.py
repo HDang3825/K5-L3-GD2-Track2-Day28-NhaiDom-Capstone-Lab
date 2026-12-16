@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Annotated, TypedDict
+from uuid import uuid4
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_openai import ChatOpenAI
@@ -21,6 +22,18 @@ from .policy import ApprovalPrompt, CreditRequest, SYSTEM_PROMPT, TOOL_ACCESS
 
 TOOL_DENIED = Counter("day28_agent_tool_denied_total", "Denied tool calls.", ["tool", "role"])
 TOOL_CALLS = Counter("day28_agent_tool_calls_total", "Tool calls.", ["tool", "outcome"])
+
+ACCOUNT_ID = re.compile(r"(?<![\w-])C-\d+(?![\w-])", re.IGNORECASE)
+CRM_REFERENCE = re.compile(r"\b(?:khách(?: hàng)?|công ty|tài khoản) (?:đó|này|vừa nêu|ở trên)\b")
+CRM_FIELDS = re.compile(r"\b(?:tên|vùng|hạn mức|phân khúc|hồ sơ|trạng thái)\b")
+RESEARCH_REQUEST = re.compile(
+    r"^(?:hãy |vui lòng )?(?:nhờ|giao cho|yêu cầu|hỏi|dùng) "
+    r"(?:(?:research agent|agent nghiên cứu|trợ lý nghiên cứu|a2a)\b)"
+)
+PYTHON_REQUEST = re.compile(
+    r"^(?:hãy |vui lòng )?(?:dùng|sử dụng|chạy) "
+    r"(?:(?:công cụ|sandbox) )?python\b"
+)
 
 
 class Conversation(TypedDict, total=False):
@@ -51,15 +64,54 @@ def assistant_model():
     )
 
 
+def explicit_tool_result(messages: list[AnyMessage]) -> AIMessage | None:
+    latest = messages[-1]
+    if not isinstance(latest, HumanMessage):
+        return None
+    text = normalize_text(latest.text)
+    if RESEARCH_REQUEST.search(text):
+        name = "ask_research_agent"
+        args = {"question": latest.text}
+    elif CRM_REFERENCE.search(text) and CRM_FIELDS.search(text) and not ACCOUNT_ID.search(text):
+        # Resolve the reference from user turns in this checkpoint. A turn
+        # mentioning multiple accounts leaves the selection to the model.
+        account_ids = next(
+            (ids for prior in reversed(messages[:-1]) if isinstance(prior, HumanMessage)
+             and (ids := set(ACCOUNT_ID.findall(prior.text.upper())))),
+            set(),
+        )
+        if len(account_ids) != 1:
+            return None
+        name = "read_crm"
+        args = {"account_id": account_ids.pop()}
+    else:
+        return None
+    return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": uuid4().hex}])
+
+
 async def reply(state: Conversation, runtime: Runtime[TurnContext]) -> dict:
     context = runtime.context
+    direct = explicit_tool_result(state["messages"])
+    if direct is not None:
+        return {"messages": [direct], "pending": direct.tool_calls}
     model = context.model or assistant_model()
+    last = state["messages"][-1]
+    python_requested = isinstance(last, HumanMessage) and PYTHON_REQUEST.search(normalize_text(last.text))
     if len(state.get("tool_calls", [])) + len(state.get("denied_tools", [])) < 20:
-        model = model.bind_tools(await context.services.definitions())
+        definitions = await context.services.definitions()
+        if python_requested:
+            python_tool = [tool for tool in definitions if tool["function"]["name"] == "run_python"]
+            if not python_tool:
+                raise IntegrationError("Công cụ Python không khả dụng")
+            model = model.bind_tools(python_tool, tool_choice="run_python")
+        else:
+            model = model.bind_tools(definitions)
     system = SystemMessage(content=SYSTEM_PROMPT)
     messages = [system, *state["messages"]]
     try:
         response: AIMessage = await model.ainvoke(messages)
+        if python_requested and not any(call["name"] == "run_python" for call in response.tool_calls):
+            raise IntegrationError("Mô hình không gửi mã để chạy trong sandbox Python")
         if not response.tool_calls and not response.text.strip() and not state.get("retried_answer"):
             response = await model.ainvoke([
                 *messages,

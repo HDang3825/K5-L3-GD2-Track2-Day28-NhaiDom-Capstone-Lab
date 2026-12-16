@@ -141,7 +141,9 @@ def publish(lake):
 def docs_bronze(lake):
     rows = json.loads(Path(os.environ["DOCUMENTS_PATH"]).read_bytes())
     raw = json.dumps(rows, ensure_ascii=False, sort_keys=True)
-    digest = hashlib.sha256(raw.encode()).hexdigest()
+    encoder = os.getenv("EMBEDDING_REVISION", "")
+    revision_input = f"{encoder}\n{raw}" if encoder else raw
+    digest = hashlib.sha256(revision_input.encode()).hexdigest()
     name = "bronze/documents"
     known = lake.read(name)["revision"].to_pylist() if lake.version(name) >= 0 else []
     if digest not in known:

@@ -26,11 +26,12 @@ x-airflow-env: &airflow-env
   AIRFLOW__CORE__EXECUTOR: LocalExecutor
   AIRFLOW__CORE__LOAD_EXAMPLES: "false"
   AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
-  AIRFLOW__CORE__PARALLELISM: "4"
+  AIRFLOW__CORE__PARALLELISM: "2"
+  AIRFLOW__SCHEDULER__PARSING_PROCESSES: "1"
   AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:?chạy make env}
   AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:?chạy make env}@postgres:5432/airflow
   AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_WEBSERVER_SECRET:?chạy make env}
-  AIRFLOW__WEBSERVER__WORKERS: "2"
+  AIRFLOW__WEBSERVER__WORKERS: "1"
   AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
   PIPELINE_URL: http://pipeline:8000
   PIPELINE_TOKEN: ${PIPELINE_TOKEN:?chạy make env}
@@ -41,7 +42,7 @@ x-airflow: &airflow
   environment: *airflow-env
   volumes: ["./dags:/opt/airflow/dags:ro", "airflow-logs:/opt/airflow/logs"]
   networks: [core-net, agents-net]
-  mem_limit: 1800m
+  mem_limit: 800m
   stop_grace_period: 60s
   restart: unless-stopped
   logging: *logging
@@ -71,12 +72,12 @@ x-langfuse-env: &langfuse-env
 services:
   postgres:
     image: pgvector/pgvector:pg16
-    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=10", "-c", "max_wal_senders=10", "-c", "max_connections=200"]
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=10", "-c", "max_wal_senders=10", "-c", "max_connections=100", "-c", "shared_buffers=64MB"]
     environment:
       POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:?chạy make env}
     volumes: ["postgres-data:/var/lib/postgresql/data"]
     networks: [core-net]
-    mem_limit: 1g
+    mem_limit: 384m
     restart: unless-stopped
     logging: *logging
     healthcheck:
@@ -120,7 +121,7 @@ services:
     volumes: ["minio-data:/data"]
     ports: ["127.0.0.1:28103:9000", "127.0.0.1:28104:9001"]
     networks: [core-net]
-    mem_limit: 800m
+    mem_limit: 384m
     restart: unless-stopped
     logging: *logging
     healthcheck:
@@ -152,7 +153,7 @@ services:
     volumes: ["qdrant-data:/qdrant/storage"]
     ports: ["127.0.0.1:28107:6333"]
     networks: [core-net]
-    mem_limit: 1g
+    mem_limit: 384m
     restart: unless-stopped
     logging: *logging
     healthcheck:
@@ -174,14 +175,15 @@ services:
       - --dtype=float32  # mặc định hạ xuống float16, nhiều CPU không hỗ trợ trực tiếp
       - --max-model-len=512
       - --enforce-eager           # bỏ torch.compile: trên CPU laptop bước này mất nhiều phút
-      - --max-num-seqs=16
-      - --max-num-batched-tokens=4096
+      - --max-num-seqs=8
+      - --max-num-batched-tokens=2048
       - --host=0.0.0.0
       - --port=8000
     environment:
       HF_HUB_OFFLINE: "1"
       TRANSFORMERS_OFFLINE: "1"
       VLLM_NO_USAGE_STATS: "1"
+      OMP_NUM_THREADS: "2"
       VLLM_CPU_KVCACHE_SPACE: "1"
       # sentence_bert_config.json khai 128 token, nhưng bảng position embedding của model có 512
       # dòng nên 512 không vượt biên. Thiếu cờ này vLLM từ chối --max-model-len=512.
@@ -190,8 +192,9 @@ services:
       - ./models:/models:ro
       - ./infra/embedding/healthcheck.py:/healthcheck.py:ro
     networks: [models]
-    mem_limit: 5g
-    shm_size: 512m  # vLLM cần 160 MiB, mặc định của Docker chỉ 64 MiB
+    mem_limit: 3500m
+    cpus: 3.0
+    shm_size: 256m  # vLLM cần 160 MiB, mặc định của Docker chỉ 64 MiB
     restart: unless-stopped
     logging: *logging
     healthcheck:
@@ -220,7 +223,7 @@ services:
     volumes: ["./infra/litellm:/etc/litellm:ro"]
     ports: ["127.0.0.1:28108:4000"]
     networks: [core-net, agents-net, obs-net, models]
-    mem_limit: 2g
+    mem_limit: 850m
     restart: unless-stopped
     logging: *logging
     depends_on:
@@ -334,10 +337,10 @@ services:
       # Bronze đọc lại từ snapshot đầu tiên: không xóa sự kiện cũ, mỗi topic đúng một partition.
       KAFKA_LOG_RETENTION_MS: -1
       KAFKA_NUM_PARTITIONS: 1
-      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+      KAFKA_HEAP_OPTS: -Xms128m -Xmx256m
     volumes: ["kafka-data:/var/lib/kafka/data"]
     networks: [core-net]
-    mem_limit: 1200m
+    mem_limit: 600m
     stop_grace_period: 60s  # mặc định 10s không đủ để Kafka đóng log sạch
     restart: unless-stopped
     logging: *logging
@@ -358,7 +361,7 @@ services:
       CONFIG_STORAGE_TOPIC: _connect_configs
       OFFSET_STORAGE_TOPIC: _connect_offsets
       STATUS_STORAGE_TOPIC: _connect_status
-      HEAP_OPTS: -Xms256m -Xmx512m
+      HEAP_OPTS: -Xms128m -Xmx320m
       # REST của Connect trả nguyên cấu hình connector. Nhờ provider này nó chỉ lưu chuỗi ${env:CDC_PASSWORD}.
       CONNECT_CONFIG_PROVIDERS: env
       CONNECT_CONFIG_PROVIDERS_ENV_CLASS: org.apache.kafka.common.config.provider.EnvVarConfigProvider
@@ -366,7 +369,7 @@ services:
       CDC_PASSWORD: ${CDC_PASSWORD:?chạy make env}
     ports: ["127.0.0.1:28115:8083"]
     networks: [core-net]
-    mem_limit: 1300m
+    mem_limit: 700m
     stop_grace_period: 30s
     restart: unless-stopped
     logging: *logging
@@ -416,7 +419,7 @@ services:
     profiles: [data]
     user: "65534:65534"
     tmpfs: [/tmp]
-    mem_limit: 2g
+    mem_limit: 768m
     environment:
       PIPELINE_TOKEN: ${PIPELINE_TOKEN:?chạy make env}
       INGEST_DSN: postgresql://ingest:${INGEST_DB_PASSWORD:?chạy make env}@postgres:5432/capstone
@@ -524,7 +527,7 @@ services:
       - clickhouse-data:/var/lib/clickhouse
       - ./infra/clickhouse/low-memory.xml:/etc/clickhouse-server/config.d/low-memory.xml:ro
     networks: [obs-net]
-    mem_limit: 3g
+    mem_limit: 900m
     ulimits: {nofile: {soft: 262144, hard: 262144}}
     restart: unless-stopped
     logging: *logging
@@ -539,12 +542,12 @@ services:
     image: redis:7.2.11-alpine
     profiles: [observability]
     # Mật khẩu đi qua stdin để không hiện trong danh sách tiến trình. Langfuse cần noeviction cho hàng đợi.
-    command: ["sh", "-c", "printf 'requirepass %s\nmaxmemory 200mb\nmaxmemory-policy noeviction\n' \"$$REDISCLI_AUTH\" | exec redis-server -"]
+    command: ["sh", "-c", "printf 'requirepass %s\nmaxmemory 64mb\nmaxmemory-policy noeviction\n' \"$$REDISCLI_AUTH\" | exec redis-server -"]
     environment:
       REDISCLI_AUTH: ${REDIS_PASSWORD:?chạy make env}
     volumes: ["redis-data:/data"]
     networks: [obs-net]
-    mem_limit: 256m
+    mem_limit: 128m
     restart: unless-stopped
     logging: *logging
     healthcheck:
@@ -559,6 +562,7 @@ services:
     environment:
       <<: *langfuse-env
       NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:?chạy make env}
+      NODE_OPTIONS: "--max-old-space-size=896"
       HOSTNAME: 0.0.0.0
       AUTH_DISABLE_SIGNUP: "true"
       # Tạo sẵn tổ chức, project, khóa và tài khoản ở lần khởi động đầu.
@@ -573,7 +577,7 @@ services:
       LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_ADMIN_PASSWORD:?chạy make env}
     ports: ["127.0.0.1:28109:3000"]
     networks: [core-net, obs-net]
-    mem_limit: 3g
+    mem_limit: 1280m
     restart: unless-stopped
     logging: *logging
     depends_on: &langfuse-depends
@@ -593,9 +597,10 @@ services:
     profiles: [observability]
     environment:
       <<: *langfuse-env
+      NODE_OPTIONS: "--max-old-space-size=384"
       HOSTNAME: 0.0.0.0
     networks: [core-net, obs-net]
-    mem_limit: 1500m
+    mem_limit: 640m
     restart: unless-stopped
     logging: *logging
     # Migration do langfuse-web chạy, worker chờ xong mới đọc database.
@@ -614,12 +619,12 @@ services:
     command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=7d"]
     secrets: [pipeline_token, qdrant_api_key]
     volumes:
-      - ./infra/prometheus:/etc/prometheus:ro
-      - ./observability/slo.yaml:/etc/prometheus/rules/day28.yaml:ro
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/slo.yaml:/etc/prometheus/day28.rules.yaml:ro
       - prometheus-data:/prometheus
     ports: ["127.0.0.1:28106:9090"]
     networks: [obs-net, core-net, agents-net, sandbox-net]
-    mem_limit: 512m
+    mem_limit: 256m
     restart: unless-stopped
     logging: *logging
     healthcheck:
@@ -642,7 +647,7 @@ services:
       - grafana-data:/var/lib/grafana
     ports: ["127.0.0.1:28105:3000"]
     networks: [obs-net]
-    mem_limit: 512m
+    mem_limit: 256m
     restart: unless-stopped
     logging: *logging
     healthcheck:

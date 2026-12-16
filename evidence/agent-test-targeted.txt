@@ -1,0 +1,8 @@
+run_id=49f3705cb1b9 started_at=2026-12-16T10:24:41.620046+00:00
+PASS 01 crm_lookup
+ Container vin-day28-agent-api-1 Restarting
+ Container vin-day28-agent-api-1 Started
+PASS 06 memory_after_restart
+PASS 08 sandbox_python
+PASS 09 a2a_research
+cases_passed=4/4

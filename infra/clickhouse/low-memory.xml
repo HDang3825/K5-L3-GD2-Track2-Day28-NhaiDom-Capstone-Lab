@@ -1,6 +1,6 @@
 <!-- Laptop một người dùng: giảm cache và tắt các bảng log hệ thống ghi liên tục. -->
 <clickhouse>
-    <mark_cache_size>134217728</mark_cache_size>
+    <mark_cache_size>33554432</mark_cache_size>
     <uncompressed_cache_size>0</uncompressed_cache_size>
     <max_concurrent_queries>50</max_concurrent_queries>
     <asynchronous_metric_log remove="1"/>

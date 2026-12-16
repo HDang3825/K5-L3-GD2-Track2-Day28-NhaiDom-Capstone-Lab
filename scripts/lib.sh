@@ -5,6 +5,10 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 export MSYS_NO_PATHCONV=1
 # Nhóm service đang bật. Core luôn bật, nhiều nhóm cách nhau bằng dấu phẩy; `PROFILES= make up` chỉ chạy core.
 export COMPOSE_PROFILES=${PROFILES-gateway,data,agents,observability}
+if [ "${LAPTOP:-0}" = 1 ]; then
+  export COMPOSE_PATH_SEPARATOR=:
+  export COMPOSE_FILE=compose.yaml:compose.laptop.yaml
+fi
 
 has_profile() { [[ ",$COMPOSE_PROFILES," == *",$1,"* ]]; }
 

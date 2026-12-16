@@ -7,6 +7,8 @@ NAME=paraphrase-multilingual-MiniLM-L12-v2
 REVISION=e8f8c211226b894fcb81acc59f3b34ba3efd5f42
 URL="https://huggingface.co/sentence-transformers/$NAME/resolve/$REVISION"
 DEST="models/$NAME"
+checksums=infra/embedding/SHA256SUMS
+if [ "${LAPTOP:-0}" = 1 ]; then checksums+=.onnx; fi
 
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1 | tr -d '\\'; }
 
@@ -22,5 +24,5 @@ while read -r expected file; do
     exit 1
   fi
   mv "$target.part" "$target"
-done < infra/embedding/SHA256SUMS
+done < "$checksums"
 echo "models: $NAME sẵn sàng"

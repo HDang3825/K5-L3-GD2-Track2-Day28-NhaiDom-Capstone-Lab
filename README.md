@@ -4,7 +4,7 @@ Nhóm 3–6 người dựng lại **toàn bộ** một nền tảng "trợ lý d
 
 ## Chạy hệ thống
 
-Cần Docker (cấp ít nhất 12 GiB RAM, 6 CPU), `git`, `make`, `curl` và Python 3.11 trở lên để chạy bộ nghiệm thu. Trên Windows chạy từ Git Bash.
+Cần Docker, `git`, `make`, `curl` và Python 3.11 trở lên để chạy bộ nghiệm thu. Trên Windows chạy từ Git Bash. Docker cần 6 CPU. Cấp 12 GiB RAM nếu máy có thể để có dư địa cho các lượt chạy đồng thời. Compose giới hạn bộ nhớ từng service và `make up` đặt `COMPOSE_PARALLEL_LIMIT=3` theo mặc định để giảm đỉnh RAM khi khởi động. Với máy dành khoảng 8 GiB RAM cho Docker, có thể chạy `COMPOSE_PARALLEL_LIMIT=2 make up`.
 
 ```bash
 git clone <link repo> && cd <thư mục repo>
@@ -20,6 +20,8 @@ make test      # 10 case Agent API, có restart agent-api ở case bộ nhớ
 Lần đầu phải kéo nhiều GB image. `make stop` dừng và giữ dữ liệu, `make status` xem trạng thái. Gọi lại `make up` là an toàn.
 
 Máy ít RAM có thể thử Agent API bằng Python và SQLite theo [hướng dẫn local mock](local_mock/README.md). Compose cũng hỗ trợ các nhóm `gateway`, `data`, `agents` và `observability`. Postgres, MinIO và Qdrant thuộc nhóm core.
+
+Trên máy x86-64 có AVX2 với khoảng 8 GiB RAM cấp cho Docker, chạy `LAPTOP=1 COMPOSE_PARALLEL_LIMIT=2 make up`. Chế độ này giữ nguyên các service và dùng MiniLM đa ngôn ngữ lượng tử hóa qua ONNX Runtime cho alias `embed`. Sau khi có Gold và tài liệu, chạy `LAPTOP=1 make test` theo [hướng dẫn nghiệm thu](tests/AGENT-ACCEPTANCE.md).
 
 | Cổng (127.0.0.1) | Service | Đăng nhập (mật khẩu trong `.env`) |
 |---|---|---|

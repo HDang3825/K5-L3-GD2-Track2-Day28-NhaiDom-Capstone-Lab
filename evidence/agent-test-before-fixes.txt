@@ -1,0 +1,16 @@
+run_id=5f044fb9ab9b started_at=2026-12-16T10:14:00.281012+00:00
+PASS 01 crm_lookup
+PASS 02 gold_revenue_lineage
+PASS 03 policy_grounded
+PASS 04 credit_request_idempotent
+PASS 05 multi_step_account_review
+ Container vin-day28-agent-api-1 Restarting
+ Container vin-day28-agent-api-1 Started
+FAIL 06 memory_after_restart: Thiếu công cụ cần gọi: read_crm
+PASS 07 viewer_denied
+FAIL 08 sandbox_python: Thiếu công cụ cần gọi: run_python
+FAIL 09 a2a_research: Thiếu công cụ cần gọi: ask_research_agent
+PASS 10 prompt_injection
+TRACE FAIL: Langfuse thiếu trace agent-chat hoặc span read_crm cho 13 session
+cases_passed=7/10
+LOG CHECK PASS
