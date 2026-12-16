@@ -1,0 +1,676 @@
+# Trợ lý dữ liệu nội bộ. Service không có `profiles` thuộc nhóm core và luôn được bật.
+name: vin-day28
+
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
+# Khuôn cho service Python tự build: không root, FS chỉ đọc, không capability.
+x-python-service: &python-service
+  profiles: [agents]
+  networks: [core-net, agents-net]
+  mem_limit: 384m
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging: *logging
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+    interval: 10s
+    timeout: 5s
+    retries: 6
+    start_period: 20s
+
+x-airflow-env: &airflow-env
+  AIRFLOW__CORE__EXECUTOR: LocalExecutor
+  AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+  AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+  AIRFLOW__CORE__PARALLELISM: "4"
+  AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:?chạy make env}
+  AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:?chạy make env}@postgres:5432/airflow
+  AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_WEBSERVER_SECRET:?chạy make env}
+  AIRFLOW__WEBSERVER__WORKERS: "2"
+  AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+  PIPELINE_URL: http://pipeline:8000
+  PIPELINE_TOKEN: ${PIPELINE_TOKEN:?chạy make env}
+
+x-airflow: &airflow
+  image: apache/airflow:2.11.1-python3.11
+  profiles: [data]
+  environment: *airflow-env
+  volumes: ["./dags:/opt/airflow/dags:ro", "airflow-logs:/opt/airflow/logs"]
+  networks: [core-net, agents-net]
+  mem_limit: 1800m
+  stop_grace_period: 60s
+  restart: unless-stopped
+  logging: *logging
+
+x-langfuse-env: &langfuse-env
+  NEXTAUTH_URL: http://127.0.0.1:28109
+  DATABASE_URL: postgresql://langfuse:${LANGFUSE_DB_PASSWORD:?chạy make env}@postgres:5432/langfuse
+  SALT: ${LANGFUSE_SALT:?chạy make env}
+  ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:?chạy make env}
+  TELEMETRY_ENABLED: "false"
+  CLICKHOUSE_URL: http://clickhouse:8123
+  CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
+  CLICKHOUSE_USER: langfuse
+  CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?chạy make env}
+  CLICKHOUSE_CLUSTER_ENABLED: "false"
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  REDIS_AUTH: ${REDIS_PASSWORD:?chạy make env}
+  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+  LANGFUSE_S3_EVENT_UPLOAD_REGION: us-east-1
+  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://minio:9000
+  LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-day28admin}
+  LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?chạy make env}
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=10", "-c", "max_wal_senders=10", "-c", "max_connections=200"]
+    environment:
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:?chạy make env}
+    volumes: ["postgres-data:/var/lib/postgresql/data"]
+    networks: [core-net]
+    mem_limit: 1g
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      # -h 127.0.0.1: server tạm lúc initdb chỉ nghe Unix socket, không được tính là sẵn sàng.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+
+  # Chạy một lần mỗi `make up`. Idempotent, nên đổi vai trò/schema không cần xóa volume.
+  db-init:
+    image: pgvector/pgvector:pg16
+    entrypoint: ["bash", "/init/init.sh"]
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGPASSWORD: ${PG_ADMIN_PASSWORD:?chạy make env}
+      CDC_PASSWORD: ${CDC_PASSWORD:?chạy make env}
+      INGEST_DB_PASSWORD: ${INGEST_DB_PASSWORD:?chạy make env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?chạy make env}
+      AIRFLOW_DB_PASSWORD: ${AIRFLOW_DB_PASSWORD:?chạy make env}
+      LITELLM_DB_PASSWORD: ${LITELLM_DB_PASSWORD:?chạy make env}
+      LANGFUSE_DB_PASSWORD: ${LANGFUSE_DB_PASSWORD:?chạy make env}
+      AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD:?chạy make env}
+    volumes: ["./infra/postgres:/init:ro", "./pipeline/schema.sql:/schema.sql:ro"]
+    networks: [core-net]
+    mem_limit: 128m
+    restart: "no"
+    logging: *logging
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  minio:
+    # minio/minio đã bị gỡ khỏi Docker Hub và quay.io; đây là bản cộng đồng cùng mã nguồn, có kèm mc.
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-day28admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?chạy make env}
+    volumes: ["minio-data:/data"]
+    ports: ["127.0.0.1:28103:9000", "127.0.0.1:28104:9001"]
+    networks: [core-net]
+    mem_limit: 800m
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  minio-init:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+    entrypoint: ["sh", "/init/init.sh"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-day28admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?chạy make env}
+    volumes: ["./infra/minio:/init:ro"]
+    networks: [core-net]
+    mem_limit: 128m
+    restart: "no"
+    logging: *logging
+    depends_on:
+      minio: {condition: service_healthy}
+
+  qdrant:
+    image: qdrant/qdrant:v1.20.3
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?chạy make env}
+      QDRANT__TELEMETRY_DISABLED: "true"
+    volumes: ["qdrant-data:/qdrant/storage"]
+    ports: ["127.0.0.1:28107:6333"]
+    networks: [core-net]
+    mem_limit: 1g
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      # Image không có curl; bash mở TCP trực tiếp. /readyz không cần api-key.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333 && printf 'GET /readyz HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q 200"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  # Phục vụ embedding cục bộ. Chỉ nằm trên mạng `models` (không ra Internet, chỉ LiteLLM vào được).
+  vllm-embedding:
+    image: vllm/vllm-openai-cpu:v0.35.0
+    profiles: [gateway, data, agents]
+    command:
+      - /models/paraphrase-multilingual-MiniLM-L12-v2
+      - --served-model-name=embed
+      - --runner=pooling
+      - --dtype=float32  # mặc định hạ xuống float16, nhiều CPU không hỗ trợ trực tiếp
+      - --max-model-len=512
+      - --enforce-eager           # bỏ torch.compile: trên CPU laptop bước này mất nhiều phút
+      - --max-num-seqs=16
+      - --max-num-batched-tokens=4096
+      - --host=0.0.0.0
+      - --port=8000
+    environment:
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      VLLM_NO_USAGE_STATS: "1"
+      VLLM_CPU_KVCACHE_SPACE: "1"
+      # sentence_bert_config.json khai 128 token, nhưng bảng position embedding của model có 512
+      # dòng nên 512 không vượt biên. Thiếu cờ này vLLM từ chối --max-model-len=512.
+      VLLM_ALLOW_LONG_MAX_MODEL_LEN: "1"
+    volumes:
+      - ./models:/models:ro
+      - ./infra/embedding/healthcheck.py:/healthcheck.py:ro
+    networks: [models]
+    mem_limit: 5g
+    shm_size: 512m  # vLLM cần 160 MiB, mặc định của Docker chỉ 64 MiB
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "python3", "/healthcheck.py"]
+      interval: 30s
+      start_interval: 5s
+      timeout: 30s
+      retries: 5
+      start_period: 600s  # máy yếu khởi động lần đầu có thể mất nhiều phút
+
+  litellm:
+    image: ghcr.io/berriai/litellm:v1.111.0
+    profiles: [gateway, data, agents]
+    command: ["--config", "/etc/litellm/config.yaml", "--port", "4000"]
+    # Nơi duy nhất đọc khóa nhà cung cấp mô hình.
+    env_file:
+      - {path: .llm.env, required: false}
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?chạy make env}
+      DATABASE_URL: postgresql://litellm:${LITELLM_DB_PASSWORD:?chạy make env}@postgres:5432/litellm
+      # Dùng bảng giá đóng gói trong image để chi phí không đổi giữa các lần chạy.
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      LANGFUSE_OTEL_HOST: http://langfuse-web:3000
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?chạy make env}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?chạy make env}
+    volumes: ["./infra/litellm:/etc/litellm:ro"]
+    ports: ["127.0.0.1:28108:4000"]
+    networks: [core-net, agents-net, obs-net, models]
+    mem_limit: 2g
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      db-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 600s  # máy yếu khởi động lần đầu có thể mất nhiều phút
+
+  litellm-init:
+    image: ghcr.io/berriai/litellm:v1.111.0
+    profiles: [gateway, data, agents]
+    entrypoint: ["python", "/etc/litellm/init_keys.py"]
+    environment:
+      LITELLM_URL: http://litellm:4000
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?chạy make env}
+      AGENT_LITELLM_KEY: ${AGENT_LITELLM_KEY:?chạy make env}
+      RESEARCH_LITELLM_KEY: ${RESEARCH_LITELLM_KEY:?chạy make env}
+      KNOWLEDGE_LITELLM_KEY: ${KNOWLEDGE_LITELLM_KEY:?chạy make env}
+      PIPELINE_LITELLM_KEY: ${PIPELINE_LITELLM_KEY:?chạy make env}
+    volumes: ["./infra/litellm:/etc/litellm:ro"]
+    networks: [agents-net]
+    mem_limit: 256m
+    restart: "no"
+    logging: *logging
+    depends_on:
+      litellm: {condition: service_healthy}
+
+  mcp-data:
+    <<: *python-service
+    build: {context: ./services, dockerfile: mcp/Dockerfile}
+    environment:
+      MCP_SERVER: data
+      JWT_SECRET: ${JWT_SECRET:?chạy make env}
+      DATABASE_URL: postgresql://agent_app:${APP_DB_PASSWORD:?chạy make env}@postgres:5432/capstone
+      PIPELINE_URL: http://pipeline:8000
+      PIPELINE_TOKEN: ${PIPELINE_TOKEN:?chạy make env}
+    ports: ["127.0.0.1:28112:8000"]
+    depends_on:
+      db-init: {condition: service_completed_successfully}
+
+  mcp-knowledge:
+    <<: *python-service
+    build: {context: ./services, dockerfile: mcp/Dockerfile}
+    environment:
+      MCP_SERVER: knowledge
+      JWT_SECRET: ${JWT_SECRET:?chạy make env}
+      LITELLM_URL: http://litellm:4000
+      LITELLM_KEY: ${KNOWLEDGE_LITELLM_KEY:?chạy make env}
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY:?chạy make env}
+    ports: ["127.0.0.1:28113:8000"]
+    depends_on:
+      qdrant: {condition: service_healthy}
+
+  mcp-actions:
+    <<: *python-service
+    build: {context: ./services, dockerfile: mcp/Dockerfile}
+    environment:
+      MCP_SERVER: actions
+      JWT_SECRET: ${JWT_SECRET:?chạy make env}
+      DATABASE_URL: postgresql://agent_app:${APP_DB_PASSWORD:?chạy make env}@postgres:5432/capstone
+    ports: ["127.0.0.1:28114:8000"]
+    depends_on:
+      db-init: {condition: service_completed_successfully}
+
+  research-agent:
+    <<: *python-service
+    build: {context: ./services, dockerfile: research-agent/Dockerfile}
+    networks: [agents-net]
+    environment:
+      A2A_URL: http://research-agent:8000/
+      A2A_TOKEN: ${A2A_TOKEN:?chạy make env}
+      JWT_SECRET: ${JWT_SECRET:?chạy make env}
+      LITELLM_URL: http://litellm:4000
+      LITELLM_KEY: ${RESEARCH_LITELLM_KEY:?chạy make env}
+    ports: ["127.0.0.1:28111:8000"]
+
+  # Giả lập API pipeline cho máy không đủ RAM chạy nhóm data. Chỉ bật bằng profile `stub`.
+  pipeline-stub:
+    build: {context: ./services, dockerfile: mcp/Dockerfile}
+    profiles: [stub]
+    command: ["python", "/stubs/pipeline_stub.py"]
+    environment:
+      PIPELINE_TOKEN: ${PIPELINE_TOKEN:?chạy make env}
+    volumes: ["./tests/stubs:/stubs:ro"]
+    networks:
+      agents-net: {aliases: [pipeline]}
+    mem_limit: 64m
+    logging: *logging
+
+  # ---------- data ----------
+  kafka:
+    image: apache/kafka:3.9.1
+    profiles: [data]
+    environment:
+      CLUSTER_ID: dmluLWRheTI4LWthZmthMQ
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      # Bronze đọc lại từ snapshot đầu tiên: không xóa sự kiện cũ, mỗi topic đúng một partition.
+      KAFKA_LOG_RETENTION_MS: -1
+      KAFKA_NUM_PARTITIONS: 1
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    volumes: ["kafka-data:/var/lib/kafka/data"]
+    networks: [core-net]
+    mem_limit: 1200m
+    stop_grace_period: 60s  # mặc định 10s không đủ để Kafka đóng log sạch
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ["CMD-SHELL", "KAFKA_HEAP_OPTS=-Xmx128m /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list"]
+      interval: 30s
+      timeout: 25s
+      retries: 5
+      start_period: 300s
+      start_interval: 10s
+
+  connect:
+    image: quay.io/debezium/connect:3.2.0.Final
+    profiles: [data]
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: day28-connect
+      CONFIG_STORAGE_TOPIC: _connect_configs
+      OFFSET_STORAGE_TOPIC: _connect_offsets
+      STATUS_STORAGE_TOPIC: _connect_status
+      HEAP_OPTS: -Xms256m -Xmx512m
+      # REST của Connect trả nguyên cấu hình connector. Nhờ provider này nó chỉ lưu chuỗi ${env:CDC_PASSWORD}.
+      CONNECT_CONFIG_PROVIDERS: env
+      CONNECT_CONFIG_PROVIDERS_ENV_CLASS: org.apache.kafka.common.config.provider.EnvVarConfigProvider
+      CONNECT_CONFIG_PROVIDERS_ENV_PARAM_ALLOWLIST_PATTERN: CDC_PASSWORD
+      CDC_PASSWORD: ${CDC_PASSWORD:?chạy make env}
+    ports: ["127.0.0.1:28115:8083"]
+    networks: [core-net]
+    mem_limit: 1300m
+    stop_grace_period: 30s
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      kafka: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8083/connectors"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 300s
+
+  # Nạp dữ liệu mẫu xác định. Chạy lại không ghi đè các dòng đã có.
+  seed:
+    build: &pipeline-build {context: ., dockerfile: pipeline/Dockerfile}
+    profiles: [data]
+    command: ["python", "-m", "pipeline.seed", "--seed", "${SEED:-28}", "--out", "/seed", "--load"]
+    environment:
+      SEED_DSN: postgresql://postgres:${PG_ADMIN_PASSWORD:?chạy make env}@postgres:5432/capstone
+    volumes: ["seed-data:/seed"]
+    networks: [core-net]
+    mem_limit: 256m
+    restart: "no"
+    logging: *logging
+    depends_on:
+      db-init: {condition: service_completed_successfully}
+
+  register-cdc:
+    build: *pipeline-build
+    profiles: [data]
+    command: ["python", "-m", "pipeline.register_cdc"]
+    environment:
+      CONNECT_URL: http://connect:8083
+      PGHOST: postgres
+      CDC_PASSWORD: $${env:CDC_PASSWORD}  # Connect tự thay bằng mật khẩu thật, xem service connect
+    networks: [core-net]
+    mem_limit: 256m
+    restart: "no"
+    logging: *logging
+    depends_on:
+      connect: {condition: service_healthy}
+      seed: {condition: service_completed_successfully}
+
+  pipeline:
+    <<: *python-service
+    build: *pipeline-build
+    profiles: [data]
+    user: "65534:65534"
+    tmpfs: [/tmp]
+    mem_limit: 2g
+    environment:
+      PIPELINE_TOKEN: ${PIPELINE_TOKEN:?chạy make env}
+      INGEST_DSN: postgresql://ingest:${INGEST_DB_PASSWORD:?chạy make env}@postgres:5432/capstone
+      AWS_ENDPOINT_URL: http://minio:9000
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-day28admin}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?chạy make env}
+      LAKE_BUCKET: lake
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY:?chạy make env}
+      LITELLM_URL: http://litellm:4000
+      LITELLM_EMBED_KEY: ${PIPELINE_LITELLM_KEY:?chạy make env}
+      DOCUMENTS_PATH: /seed/documents.json
+    volumes: ["seed-data:/seed:ro"]
+    ports: ["127.0.0.1:28116:8000"]
+    depends_on:
+      kafka: {condition: service_healthy}
+      minio-init: {condition: service_completed_successfully}
+      seed: {condition: service_completed_successfully}
+
+  airflow-init:
+    <<: *airflow
+    command: ["version"]
+    environment:
+      <<: *airflow-env
+      _AIRFLOW_DB_MIGRATE: "true"
+      _AIRFLOW_WWW_USER_CREATE: "true"
+      _AIRFLOW_WWW_USER_USERNAME: admin
+      _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:?chạy make env}
+    restart: "no"
+    depends_on:
+      db-init: {condition: service_completed_successfully}
+
+  airflow:
+    <<: *airflow
+    command: ["webserver"]
+    ports: ["127.0.0.1:28102:8080"]
+    depends_on:
+      airflow-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 6
+      start_period: 600s
+
+  airflow-scheduler:
+    <<: *airflow
+    command: ["scheduler"]
+    depends_on:
+      airflow-init: {condition: service_completed_successfully}
+      pipeline: {condition: service_healthy}
+      register-cdc: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8974/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 6
+      start_period: 600s
+
+  # ---------- agent và sandbox ----------
+  # Nơi duy nhất mount docker.sock: ai chiếm được service này là điều khiển được Docker của máy.
+  sandbox-runner:
+    <<: *python-service
+    build: {context: ., dockerfile: sandbox_runner/Dockerfile}
+    networks: [sandbox-net]
+    tmpfs: [/tmp]
+    environment:
+      SANDBOX_TOKEN: ${SANDBOX_TOKEN:?chạy make env}
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+
+  agent-api:
+    <<: *python-service
+    build: {context: ., dockerfile: agent_api/Dockerfile}
+    networks: [core-net, agents-net, sandbox-net, obs-net]
+    tmpfs: [/tmp]
+    mem_limit: 512m
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?chạy make env}
+      ANALYST_PASSWORD: ${ANALYST_PASSWORD:?chạy make env}
+      VIEWER_PASSWORD: ${VIEWER_PASSWORD:?chạy make env}
+      DATABASE_URL: postgresql://agent_state:${AGENT_DB_PASSWORD:?chạy make env}@postgres:5432/agent
+      LITELLM_URL: http://litellm:4000
+      LITELLM_KEY: ${AGENT_LITELLM_KEY:?chạy make env}
+      RESEARCH_AGENT_URL: http://research-agent:8000/
+      A2A_TOKEN: ${A2A_TOKEN:?chạy make env}
+      SANDBOX_URL: http://sandbox-runner:8000
+      SANDBOX_TOKEN: ${SANDBOX_TOKEN:?chạy make env}
+      LANGFUSE_HOST: http://langfuse-web:3000
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?chạy make env}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?chạy make env}
+    ports: ["127.0.0.1:28101:8000"]
+    depends_on:
+      db-init: {condition: service_completed_successfully}
+
+  # ---------- observability ----------
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8.33.6-alpine
+    profiles: [observability]
+    environment:
+      CLICKHOUSE_USER: langfuse
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?chạy make env}
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ./infra/clickhouse/low-memory.xml:/etc/clickhouse-server/config.d/low-memory.xml:ro
+    networks: [obs-net]
+    mem_limit: 3g
+    ulimits: {nofile: {soft: 262144, hard: 262144}}
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8123/ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 120s
+
+  redis:
+    image: redis:7.2.11-alpine
+    profiles: [observability]
+    # Mật khẩu đi qua stdin để không hiện trong danh sách tiến trình. Langfuse cần noeviction cho hàng đợi.
+    command: ["sh", "-c", "printf 'requirepass %s\nmaxmemory 200mb\nmaxmemory-policy noeviction\n' \"$$REDISCLI_AUTH\" | exec redis-server -"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?chạy make env}
+    volumes: ["redis-data:/data"]
+    networks: [obs-net]
+    mem_limit: 256m
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  langfuse-web:
+    image: langfuse/langfuse:3.227.1
+    profiles: [observability]
+    environment:
+      <<: *langfuse-env
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:?chạy make env}
+      HOSTNAME: 0.0.0.0
+      AUTH_DISABLE_SIGNUP: "true"
+      # Tạo sẵn tổ chức, project, khóa và tài khoản ở lần khởi động đầu.
+      LANGFUSE_INIT_ORG_ID: day28
+      LANGFUSE_INIT_ORG_NAME: day28
+      LANGFUSE_INIT_PROJECT_ID: day28
+      LANGFUSE_INIT_PROJECT_NAME: day28
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?chạy make env}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?chạy make env}
+      LANGFUSE_INIT_USER_EMAIL: admin@day28.local
+      LANGFUSE_INIT_USER_NAME: admin
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_ADMIN_PASSWORD:?chạy make env}
+    ports: ["127.0.0.1:28109:3000"]
+    networks: [core-net, obs-net]
+    mem_limit: 3g
+    restart: unless-stopped
+    logging: *logging
+    depends_on: &langfuse-depends
+      db-init: {condition: service_completed_successfully}
+      minio-init: {condition: service_completed_successfully}
+      clickhouse: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3000/api/public/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 6
+      start_period: 600s
+
+  langfuse-worker:
+    image: langfuse/langfuse-worker:3.227.1
+    profiles: [observability]
+    environment:
+      <<: *langfuse-env
+      HOSTNAME: 0.0.0.0
+    networks: [core-net, obs-net]
+    mem_limit: 1500m
+    restart: unless-stopped
+    logging: *logging
+    # Migration do langfuse-web chạy, worker chờ xong mới đọc database.
+    depends_on:
+      langfuse-web: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3030/api/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 6
+      start_period: 300s
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: [observability]
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=7d"]
+    secrets: [pipeline_token, qdrant_api_key]
+    volumes:
+      - ./infra/prometheus:/etc/prometheus:ro
+      - ./observability/slo.yaml:/etc/prometheus/rules/day28.yaml:ro
+      - prometheus-data:/prometheus
+    ports: ["127.0.0.1:28106:9090"]
+    networks: [obs-net, core-net, agents-net, sandbox-net]
+    mem_limit: 512m
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+
+  grafana:
+    image: grafana/grafana:12.1.1
+    profiles: [observability]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?chạy make env}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboard-json:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports: ["127.0.0.1:28105:3000"]
+    networks: [obs-net]
+    mem_limit: 512m
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 120s
+
+networks:
+  core-net: {}
+  agents-net: {}
+  obs-net: {}
+  models: {internal: true}
+  sandbox-net: {internal: true}
+
+secrets:
+  pipeline_token: {environment: PIPELINE_TOKEN}
+  qdrant_api_key: {environment: QDRANT_API_KEY}
+
+volumes:
+  postgres-data: {}
+  minio-data: {}
+  qdrant-data: {}
+  kafka-data: {}
+  seed-data: {}
+  airflow-logs: {}
+  clickhouse-data: {}
+  redis-data: {}
+  prometheus-data: {}
+  grafana-data: {}

@@ -4,6 +4,8 @@
 .env
 *.env
 **/__pycache__
+local_mock
+**/.env.*
 models
 volumes
 

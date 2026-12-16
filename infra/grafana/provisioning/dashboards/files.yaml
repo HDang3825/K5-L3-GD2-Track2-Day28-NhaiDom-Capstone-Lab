@@ -1,0 +1,6 @@
+# Đặt dashboard JSON vào infra/grafana/dashboards/, Grafana tự nạp.
+apiVersion: 1
+providers:
+  - name: day28
+    type: file
+    options: {path: /var/lib/grafana/dashboards}

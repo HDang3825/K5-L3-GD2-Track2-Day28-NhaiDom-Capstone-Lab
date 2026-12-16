@@ -10,9 +10,9 @@ Phiên bản đã kiểm chứng. Dùng đúng tag (hoặc cao hơn nếu bạn 
 | register-cdc | cùng image connect, chạy 1 lần | | | thoát mã 0 |
 | airflow + scheduler | `apache/airflow:2.11.1-python3.11`, LocalExecutor, metadata trong Postgres db `airflow` | 28102 | 1.8 GiB mỗi cái | `/health` |
 | pipeline | tự build (Python 3.12: DuckDB, deltalake, pyarrow, FastAPI; gọi embed qua LiteLLM) | 28116 | 2 GiB | `/health` |
-| minio | image S3-compatible bất kỳ ghim phiên bản (bucket `lake`, `artifacts`, `langfuse`) | 28103 / 28104 | 0.8 GiB | live |
+| minio | `pgsty/minio:RELEASE.2026-08-04T00-00-00Z` ghim digest, vì `minio/minio` không còn kéo được (bucket `lake`, `artifacts`, `langfuse`) | 28103 / 28104 | 0.8 GiB | live |
 | qdrant | `qdrant/qdrant:v1.20.3` (bật API key) | 28107 | 1 GiB | (image không có curl: dùng healthcheck bên ngoài) |
-| vllm-embedding | `vllm/vllm-openai-cpu:v0.35.0` (hoặc bản CUDA nếu có GPU NVIDIA), `--runner pooling`, `--served-model-name embed`, `--max-model-len 512`, mô hình đa ngôn ngữ 384 chiều mount từ `./models`, mạng nội bộ `models` | không publish | 5 GiB (đo ~3,5 GiB) | `GET /health` (khởi động chậm: `start_period` >= 30 s) |
+| vllm-embedding | `vllm/vllm-openai-cpu:v0.35.0` (hoặc bản CUDA nếu có GPU NVIDIA), `--runner pooling`, `--served-model-name embed`, `--max-model-len 512`, `--enforce-eager`, `shm_size` 512 MiB, `VLLM_ALLOW_LONG_MAX_MODEL_LEN=1`, mô hình đa ngôn ngữ 384 chiều mount từ `./models`, mạng nội bộ `models` | không publish | 5 GiB (đo ~3,5 GiB) | `GET /health` (khởi động chậm: `start_period` >= 30 s) |
 | litellm | `ghcr.io/berriai/litellm:v1.111.0` (DB `litellm`) | 28108 | 2 GiB | `/health/liveliness` |
 | mcp-data / mcp-knowledge / mcp-actions | tự build (Python, MCP SDK, streamable HTTP) | 28112 / 28113 / 28114 | 384 MiB | `/health` |
 | research-agent | tự build (a2a-sdk) | 28111 | 384 MiB | `/health` |
