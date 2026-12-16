@@ -1,0 +1,28 @@
+checks:
+  accounts_present: SELECT CAST(count(*)=0 AS INT) FROM accounts
+  accounts_unique: SELECT count(*)-count(DISTINCT id) FROM accounts
+  account_names: SELECT count(*) FROM accounts WHERE coalesce(trim(display_name),'')=''
+  account_regions: SELECT count(*) FROM accounts WHERE coalesce(trim(region),'')=''
+  account_status: SELECT count(*) FROM accounts WHERE status IS NULL OR status NOT IN ('active','paused','pending')
+  account_segments: SELECT count(*) FROM accounts WHERE segment IS NULL OR segment NOT IN ('sme','mid','enterprise')
+  credit_positive: SELECT count(*) FROM accounts WHERE credit_vnd IS NULL OR credit_vnd<0
+  segment_cap: SELECT count(*) FROM accounts WHERE credit_vnd > CASE segment WHEN 'sme' THEN 400000000 WHEN 'mid' THEN 2000000000 WHEN 'enterprise' THEN 10000000000 END
+  orders_present: SELECT CAST(count(*)=0 AS INT) FROM orders
+  orders_unique: SELECT count(*)-count(DISTINCT id) FROM orders
+  order_parent: SELECT count(*) FROM orders o WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id=o.account_id)
+  order_amount: SELECT count(*) FROM orders WHERE amount_vnd IS NULL OR amount_vnd<0
+  order_status: SELECT count(*) FROM orders WHERE status IS NULL OR status NOT IN ('draft','confirmed','paid')
+  requests_present: SELECT CAST(count(*)=0 AS INT) FROM credit_requests
+  requests_unique: SELECT count(*)-count(DISTINCT id) FROM credit_requests
+  request_parent: SELECT count(*) FROM credit_requests r WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id=r.account_id)
+  request_amount: SELECT count(*) FROM credit_requests WHERE requested_vnd IS NULL OR requested_vnd<=0
+  request_status: SELECT count(*) FROM credit_requests WHERE status IS NULL OR status NOT IN ('submitted','approved','rejected')
+  request_keys: SELECT count(*)-count(DISTINCT idempotency_key) FROM credit_requests
+  request_reason: SELECT count(*) FROM credit_requests WHERE coalesce(trim(reason),'')=''
+documents:
+  doc_id: SELECT count(*) FROM documents WHERE id IS NULL OR NOT regexp_full_match(id,'DOC-[A-Z]+-[0-9]+')
+  doc_unique: SELECT count(*)-count(DISTINCT id) FROM documents
+  doc_title: SELECT count(*) FROM documents WHERE coalesce(trim(title),'')=''
+  doc_content: SELECT count(*) FROM documents WHERE coalesce(trim(content),'')=''
+  doc_role: SELECT count(*) FROM documents WHERE min_role IS NULL OR min_role NOT IN ('viewer','analyst','admin')
+  doc_category: SELECT count(*) FROM documents WHERE category IS NULL OR category NOT IN ('credit','order','data','ops','privacy','agent','vendor')

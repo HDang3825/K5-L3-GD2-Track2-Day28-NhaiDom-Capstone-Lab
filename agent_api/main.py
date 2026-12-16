@@ -14,8 +14,6 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.errors import GraphRecursionError
 from langgraph.types import Command
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
-from psycopg import AsyncConnection
-from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
 from .auth import AuthSettings
@@ -72,10 +70,7 @@ async def production_checkpoints():
         yield None
         return
 
-    async with AsyncConnection.connect(
-        dsn, autocommit=True, prepare_threshold=0, row_factory=dict_row
-    ) as connection:
-        checkpointer = AsyncPostgresSaver(connection)
+    async with AsyncPostgresSaver.from_conn_string(dsn) as checkpointer:
         await checkpointer.setup()
         yield checkpointer
 
